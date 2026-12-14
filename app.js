@@ -402,12 +402,10 @@ function medsList(k) {
 }
 
 function viewCare() {
-  const tile = type => { const T = EVENT_TYPES[type], l = lastEvent(type); return `<button class="tile" data-log="${type}"><span class="ti">${T.icon}</span><b>${T.label}</b><small>${l ? ago(l.at) : 'עוד לא'}</small></button>`; };
+  const btn = type => { const T = EVENT_TYPES[type], l = lastEvent(type); return `<button class="bigaction care" data-log="${type}"><span class="ti">${T.icon}</span><span class="grow"><b>${T.label}</b><small>${l ? `אחרון ${ago(l.at)} · ${esc(l.by)}` : 'עוד לא נרשם'}</small></span><span class="plus">+</span></button>`; };
   const hist = mine(S.feeds).filter(e => evType(e) !== 'food').sort((a, b) => b.at - a.at).slice(0, 60);
-  return `<h2>🛁 היגיינה</h2>
-  <div class="tiles three">${tile('teeth')}${tile('bath')}</div>
-  <h2>🪮 טיפוח</h2>
-  <div class="tiles three">${tile('brush')}</div>
+  return `<h2>🪮 טיפוח</h2>
+  <div class="carelist">${btn('teeth')}${btn('bath')}${btn('brush')}</div>
   <h3>היסטוריה</h3>
   ${hist.length ? `<section class="card list">${hist.map(e => `<div class="item" data-editev="${e.id}"><div class="when"><b>${EVENT_TYPES[evType(e)].icon}</b><span>${hm(new Date(e.at))}</span></div>
     <div class="grow"><b>${EVENT_TYPES[evType(e)].label}</b> <span class="muted small">${fmtDay(e.day)} · ${esc(e.by)}</span>${e.notes ? `<div class="muted small">${esc(e.notes)}</div>` : ''}</div></div>`).join('')}</section>`

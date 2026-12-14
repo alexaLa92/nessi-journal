@@ -1,4 +1,4 @@
-const CACHE = 'dog-app-v6';
+const CACHE = 'dog-app-v7';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'firebase-config.js', 'manifest.json', 'icons/icon-192.png', 'icons/icon-512.png', 'vendor/firebase.js', 'img/nessi.svg', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

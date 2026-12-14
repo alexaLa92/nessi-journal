@@ -164,3 +164,4 @@ dialog h2:focus { outline: none; }
 .bigaction:active { transform: scale(.98); }
 .tiles.three { grid-template-columns: repeat(2, 1fr); } .tiles.three .tile { padding: 18px 6px; font-size: .95rem; } .tiles.three .ti { font-size: 2.2rem; }
 .tiles.three .tile:only-child { grid-column: span 2; }
+.carelist { display: grid; gap: 10px; } .bigaction.care { min-height: 84px; }
