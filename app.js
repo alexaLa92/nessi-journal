@@ -173,6 +173,9 @@ function openDialog(html, onSubmit, { okText = 'שמירה', cancelText = 'בי�
     onSubmit(data);
   };
   dlg.showModal();
+  // אייפון ממקד אוטומטית את השדה הראשון ופותח את בורר השעה; ממקדים את הכותרת במקום
+  const h = f.querySelector('h2');
+  if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } else document.activeElement?.blur();
   return f;
 }
 
@@ -186,7 +189,7 @@ function finishWalk(w) {
   const f = openDialog(`
     <div class="finish-head"><img src="${dogPic()}" alt="" class="avatar big"><div><h2>איך היה הטיול?</h2>
       <div class="muted">${hm(new Date(w.start))} · ${w.duration} דק׳ ${w.pee ? '· 💧' : ''}${w.poop ? ' 💩' : ''}</div></div></div>
-    <label>הערות<textarea name="notes" rows="3" placeholder="פגשה את רקסי, משכה ברצועה..." autofocus>${esc(w.notes)}</textarea></label>
+    <label>הערות<textarea name="notes" rows="3" placeholder="פגשה את רקסי, משכה ברצועה..." >${esc(w.notes)}</textarea></label>
     <details class="more"><summary>עריכת פרטים</summary>
       ${peePoop(w)}
       <label>משך (דקות)<input type="number" name="duration" min="1" max="600" value="${w.duration}" inputmode="numeric"></label>

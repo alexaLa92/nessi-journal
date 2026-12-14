@@ -157,3 +157,4 @@ button.go { width: 100%; padding: 20px; font-size: 1.35rem; border-radius: 18px;
 .round.big small { font-size: .7rem; opacity: .85; }
 .round.big.on { background: #3b2a12; color: #f0a04b; box-shadow: 0 0 0 3px #f0a04b inset; }
 .wv-end { width: 100%; max-width: 440px; padding: 18px; font-size: 1.25rem; border-radius: 18px; background: #f0a04b; border-color: #f0a04b; color: #2b1a08; }
+dialog h2:focus { outline: none; }
