@@ -196,12 +196,27 @@ function pickMe() {
 }
 
 // ---------- views ----------
+const PHOTOS = [
+  { src: 'img/field.jpg', pos: '30% 35%' },
+  { src: 'img/tree.jpg', pos: '50% 62%' },
+  { src: 'img/walk1.jpg', pos: '60% 8%' }
+];
+function greeting() {
+  const h = new Date().getHours(), n = esc(S.settings.dogName);
+  const part = h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב';
+  return `${part} מ${n}!`;
+}
+const emptyPic = msg => `<div class="empty"><img src="img/nessi.svg" alt=""><p>${msg}</p></div>`;
 function viewToday() {
   const k = dayKey(), aw = activeWalk();
   const last = S.walks.filter(w => w.end).sort((a, b) => b.end - a.end)[0];
   const feeds = S.feeds.filter(f => f.day === k).sort((a, b) => b.at - a.at);
   const todays = walksOn(k).filter(w => w.end);
+  const ph = PHOTOS[Math.floor(Date.now() / 864e5) % PHOTOS.length];
   return `
+  <div class="photo" style="background-image:url(${ph.src});background-position:${ph.pos}">
+    <div class="photo-cap"><img src="img/nessi.svg" alt="" class="avatar big">${greeting()}</div>
+  </div>
   <section class="card hero">
     ${aw ? `
       <div class="big">🦮 בטיול עכשיו</div>
@@ -276,7 +291,7 @@ function viewWalks() {
         <div class="grow"><b>${esc(w.by) || '—'}</b> ${w.pee ? '💧' : ''}${w.poop ? '💩' : ''}
           ${w.notes ? `<div class="muted small">${esc(w.notes)}</div>` : ''}</div>
         <span class="muted">‹</span>
-      </div>`).join('')}</section>`).join('') || '<p class="muted center">עוד אין טיולים. לחצו "יוצאים לטיול" במסך הבית.</p>'}`;
+      </div>`).join('')}</section>`).join('') || emptyPic('עוד אין טיולים. לחצו "+ הוספת טיול" או "יוצאים לטיול" במסך הבית.')}`;
 }
 
 function viewMeds() {
@@ -290,7 +305,7 @@ function viewMeds() {
       <div class="grow"><b>${esc(m.name)}</b> <span class="muted">${esc(m.dose)}</span>
         <div class="muted small">${(m.times || []).join(' · ')}${m.end ? ` · עד ${m.end.split('-').reverse().join('/')}` : ''}${m.paused ? ' · מושהית' : ''}</div>
         ${m.notes ? `<div class="muted small">${esc(m.notes)}</div>` : ''}</div>
-      <span class="muted">‹</span></div>`).join('') || '<p class="muted center">אין תרופות. הוסיפו תרופה ונזכיר לתת אותה בזמן.</p>'}
+      <span class="muted">‹</span></div>`).join('') || emptyPic('אין תרופות. הוסיפו תרופה ונזכיר לתת אותה בזמן.')}
   </section>
   ${log.length ? `<h3>היסטוריית מתן</h3><section class="card list">${log.map(l => `
     <div class="item"><div class="when"><span>${fmtDay(l.day)}</span><span>${hm(new Date(l.at))}</span></div>
@@ -338,7 +353,7 @@ function viewSettings() {
       <button class="primary wide" data-act="createFamily">יצירת משפחה חדשה (הנתונים מכאן יעלו)</button>
       <div class="row"><input id="joinCode" placeholder="קוד משפחה שקיבלתם" autocomplete="off"><button class="small" data-act="joinFamily">הצטרפות</button></div>`}
   </section>
-  <p class="muted small center">יומן הכלבה · גרסה 0.2</p>`;
+  <p class="muted small center">יומן הכלבה · גרסה 0.3</p>`;
 }
 
 const VIEWS = { today: viewToday, walks: viewWalks, meds: viewMeds, settings: viewSettings };
@@ -348,7 +363,7 @@ function render() {
   const active = document.activeElement;
   if (tab === 'settings' && active && active.closest?.('#setForm')) return; // לא לדרוס עריכה
   document.title = `יומן ${S.settings.dogName}`;
-  $('#title').textContent = `🐕 ${S.settings.dogName}`;
+  $('#title').innerHTML = `<img src="img/nessi.svg" alt="" class="avatar">${esc(S.settings.dogName)}`;
   $('#whoami').textContent = me() ? `👤 ${me()}` : '👤 מי את/ה?';
   $('#view').innerHTML = VIEWS[tab]();
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));

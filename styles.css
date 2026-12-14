@@ -96,3 +96,11 @@ dialog h2 { margin-top: 0; }
 details.more { margin-top: 12px; }
 details.more summary { color: var(--pri); cursor: pointer; }
 input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-height: 44px; text-align: start; }
+.top h1 { display: flex; align-items: center; gap: 8px; }
+.avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--bg); padding: 2px; }
+.avatar.big { width: 52px; height: 52px; flex: none; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.photo { height: 190px; border-radius: 16px; background-size: cover; margin-bottom: 8px; position: relative; overflow: hidden; }
+.photo-cap { position: absolute; inset: auto 0 0 0; display: flex; align-items: center; gap: 10px; padding: 28px 12px 10px;
+  background: linear-gradient(transparent, rgba(0,0,0,.6)); color: #fff; font-size: 1.15rem; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,.5); }
+.empty { text-align: center; color: var(--muted); padding: 16px; }
+.empty img { width: 110px; height: 110px; opacity: .9; }
