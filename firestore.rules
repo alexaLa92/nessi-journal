@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // קוד המשפחה (מזהה המסמך) הוא הסוד: אי אפשר לרשום את כל המשפחות, רק לגשת לקוד ידוע.
+    match /families/{fid} {
+      allow get, create, update: if request.auth != null && fid.size() >= 10;
+      match /{col}/{item} {
+        allow read, write: if request.auth != null
+          && col in ['walks', 'meds', 'medlog', 'assign', 'feeds'];
+      }
+    }
+  }
+}
