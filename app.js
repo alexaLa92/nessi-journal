@@ -64,12 +64,12 @@ const actions = {
     const w = activeWalk(); if (!w) return;
     const end = Date.now();
     store.update('walks', w.id, { end, duration: mins(w.start, end) });
-    editWalk({ ...w, end, duration: mins(w.start, end) }, 'איך היה הטיול?');
+    editWalk({ ...w, end, duration: mins(w.start, end), by: w.by || me() }, 'איך היה הטיול?');
   },
   cancelWalk() { const w = activeWalk(); if (w && confirmInline('לבטל את הטיול הפעיל?')) store.remove('walks', w.id); },
   doneSlot(slot) { // סימון טיול שכבר קרה
     const s = S.settings.slots.find(x => x.id === slot);
-    editWalk({ id: uid(), day: dayKey(), start: atTime(new Date(), s.time).getTime(), duration: 20, by: me(), slot, notes: '' }, `טיול ${s.label}`);
+    editWalk({ id: uid(), day: dayKey(), start: atTime(new Date(), s.time).getTime(), duration: 20, by: me(), slot, notes: '' });
   },
   assign(k, slot, member) {
     store.add('assign', { id: `${k}_${slot}`, member, by: me(), at: Date.now() });
@@ -99,27 +99,64 @@ function openDialog(html, onSubmit) {
   return f;
 }
 
-function editWalk(w, title = 'טיול') {
+// שלב 1: בחירת סוג טיול
+function chooseWalkType(onPick) {
+  const dlg = $('#dlg'), f = $('#dlgForm');
+  f.innerHTML = `<h2>איזה טיול?</h2>
+    <div class="bigchoices">
+      ${S.settings.slots.map(s => `<button type="button" class="bigchoice" data-pick="${s.id}"><b>${esc(s.label)}</b><span>${s.time}</span></button>`).join('')}
+      <button type="button" class="bigchoice" data-pick=""><b>אחר</b><span>טיול נוסף</span></button>
+    </div>
+    <div class="row end"><button value="cancel" formnovalidate class="ghost">ביטול</button></div>`;
+  f.onsubmit = null;
+  f.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => onPick(b.dataset.pick)));
+  dlg.showModal();
+}
+
+// טיול חדש: סוג ← פרטים
+function addWalkFlow() {
+  chooseWalkType(slot => {
+    const now = new Date();
+    editWalk({ id: uid(), day: dayKey(now), start: now.getTime(), duration: 20, by: me(), slot, notes: '' });
+  });
+}
+
+// שלב 2: פיפי/קקי, הערות, שמירה (שעה, משך ומי הוציא בלחיצה על "פרטים")
+function editWalk(w, title) {
   const isNew = !S.walks.some(x => x.id === w.id);
   const start = new Date(w.start || Date.now());
+  const slot = S.settings.slots.find(s => s.id === w.slot);
+  const by = w.by || me();
+  const dur = w.duration || 20;
+  title ||= isNew ? `טיול ${slot ? slot.label : 'אחר'}` : `טיול ${slot ? slot.label : ''} · ${fmtDay(w.day)}`;
   const f = openDialog(`
     <h2>${esc(title)}</h2>
-    <label>תאריך<input type="date" name="day" value="${w.day || dayKey(start)}" required></label>
-    <div class="row">
+    <div class="toggles">
+      <label class="toggle"><input type="checkbox" name="pee" ${w.pee ? 'checked' : ''}><span>💧 פיפי</span></label>
+      <label class="toggle"><input type="checkbox" name="poop" ${w.poop ? 'checked' : ''}><span>💩 קקי</span></label>
+    </div>
+    <div class="dur"><span>משך:</span>
+      ${[10, 15, 20, 30, 45, 60].map(n => `<button type="button" class="durbtn ${n === dur ? 'on' : ''}" data-dur="${n}">${n}</button>`).join('')}
+      <input type="number" name="duration" min="1" max="600" value="${dur}" inputmode="numeric" required aria-label="משך בדקות"><span>דק׳</span>
+    </div>
+    <label>הערות<textarea name="notes" rows="2" placeholder="פגשה את רקסי, משכה ברצועה...">${esc(w.notes)}</textarea></label>
+    <div class="who">הוציא/ה: ${S.settings.members.map(m => `<label class="chipradio"><input type="radio" name="by" value="${esc(m)}" ${m === by ? 'checked' : ''}><span>${esc(m)}</span></label>`).join('')}</div>
+    <details class="more">
+      <summary>שעה, תאריך וסוג</summary>
       <label>שעת יציאה<input type="time" name="time" value="${hm(start)}" required></label>
-      <label>משך (דקות)<input type="number" name="duration" min="1" max="600" value="${w.duration || 20}" required></label>
-    </div>
-    <label>מי הוציא<select name="by">${memberOptions(w.by, 'בחרו')}</select></label>
-    <div class="row checks">
-      <label class="check"><input type="checkbox" name="pee" ${w.pee ? 'checked' : ''}> פיפי</label>
-      <label class="check"><input type="checkbox" name="poop" ${w.poop ? 'checked' : ''}> קקי</label>
-    </div>
-    <label>הערות<textarea name="notes" rows="3" placeholder="פגשה את רקסי, משכה ברצועה...">${esc(w.notes)}</textarea></label>
+      <label>תאריך<input type="date" name="day" value="${w.day || dayKey(start)}" required></label>
+      <label>סוג טיול<select name="slot"><option value="">אחר</option>${S.settings.slots.map(s => `<option value="${s.id}" ${s.id === w.slot ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
+    </details>
     ${isNew ? '' : `<button type="button" class="danger small" id="delWalk">מחיקת הטיול</button>`}`,
     d => {
       const st = atTime(new Date(d.day + 'T12:00'), d.time).getTime();
-      store.add('walks', { ...w, day: d.day, start: st, end: st + d.duration * 60000, duration: Number(d.duration), by: d.by, notes: d.notes.trim(), pee: d.pee, poop: d.poop });
+      store.add('walks', { ...w, day: d.day, slot: d.slot, start: st, end: st + d.duration * 60000, duration: Number(d.duration), by: d.by || by, notes: d.notes.trim(), pee: d.pee, poop: d.poop });
+      toast('הטיול נשמר 🐾');
     });
+  const durIn = f.querySelector('input[name=duration]');
+  const syncDur = () => f.querySelectorAll('[data-dur]').forEach(b => b.classList.toggle('on', b.dataset.dur === durIn.value));
+  f.querySelectorAll('[data-dur]').forEach(b => b.addEventListener('click', () => { durIn.value = b.dataset.dur; syncDur(); }));
+  durIn.addEventListener('input', syncDur);
   f.querySelector('#delWalk')?.addEventListener('click', () => {
     if (confirmInline('למחוק את הטיול?')) { store.remove('walks', w.id); $('#dlg').close(); }
   });
@@ -135,6 +172,10 @@ function editMed(m = { id: uid(), times: ['08:00'] }) {
     <div class="row">
       <label>מתאריך<input type="date" name="start" value="${m.start || dayKey()}"></label>
       <label>עד תאריך (לא חובה)<input type="date" name="end" value="${m.end || ''}"></label>
+    </div>
+    <div class="dur"><span>משך:</span>
+      ${[10, 15, 20, 30, 45, 60].map(n => `<button type="button" class="durbtn ${n === dur ? 'on' : ''}" data-dur="${n}">${n}</button>`).join('')}
+      <input type="number" name="duration" min="1" max="600" value="${dur}" inputmode="numeric" required aria-label="משך בדקות"><span>דק׳</span>
     </div>
     <label>הערות<textarea name="notes" rows="2">${esc(m.notes)}</textarea></label>
     <label class="check"><input type="checkbox" name="paused" ${m.paused ? 'checked' : ''}> מושהית</label>
@@ -297,7 +338,7 @@ function viewSettings() {
       <button class="primary wide" data-act="createFamily">יצירת משפחה חדשה (הנתונים מכאן יעלו)</button>
       <div class="row"><input id="joinCode" placeholder="קוד משפחה שקיבלתם" autocomplete="off"><button class="small" data-act="joinFamily">הצטרפות</button></div>`}
   </section>
-  <p class="muted small center">יומן הכלבה · גרסה 0.1</p>`;
+  <p class="muted small center">יומן הכלבה · גרסה 0.2</p>`;
 }
 
 const VIEWS = { today: viewToday, walks: viewWalks, meds: viewMeds, settings: viewSettings };
@@ -322,7 +363,7 @@ document.addEventListener('click', e => {
   if (d.act) {
     const a = d.act;
     if (actions[a]) return actions[a]();
-    if (a === 'addWalk') return editWalk({ id: uid(), by: me() }, 'טיול חדש');
+    if (a === 'addWalk') return addWalkFlow();
     if (a === 'addMed') return editMed();
     if (a === 'pickMe') return pickMe();
     if (a === 'enableNotif') return Notification.requestPermission().then(render);

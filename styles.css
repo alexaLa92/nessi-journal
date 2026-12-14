@@ -76,3 +76,23 @@ dialog h2 { margin-top: 0; }
 #toast { position: fixed; bottom: calc(84px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--bg);
   padding: 10px 18px; border-radius: 999px; opacity: 0; transition: .25s; pointer-events: none; z-index: 20; max-width: 90vw; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
+.bigchoices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 4px; }
+.bigchoice { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 8px; font-size: 1.15rem; border-radius: 16px; }
+.bigchoice span { font-size: .85rem; color: var(--muted); }
+.bigchoice:active { background: var(--pri); color: var(--pri-ink); }
+.toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.toggle { margin: 0; }
+.toggle input, .chipradio input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle span { display: block; text-align: center; padding: 16px 8px; border: 2px solid var(--line); border-radius: 16px; font-size: 1.15rem; color: var(--ink); background: var(--bg); }
+.toggle input:checked + span { border-color: var(--pri); background: color-mix(in srgb, var(--pri) 18%, var(--card)); font-weight: 700; }
+.dur { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; color: var(--muted); }
+.durbtn { min-height: 38px; padding: 6px 10px; border-radius: 10px; }
+.durbtn.on { background: var(--pri); color: var(--pri-ink); border-color: var(--pri); }
+.dur input { width: 70px; margin: 0; padding: 8px; text-align: center; }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; color: var(--muted); }
+.chipradio { margin: 0; }
+.chipradio span { display: inline-block; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+.chipradio input:checked + span { background: var(--pri); color: var(--pri-ink); border-color: var(--pri); }
+details.more { margin-top: 12px; }
+details.more summary { color: var(--pri); cursor: pointer; }
+input[type=date], input[type=time] { -webkit-appearance: none; appearance: none; min-height: 44px; text-align: start; }
