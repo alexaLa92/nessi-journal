@@ -355,7 +355,7 @@ function viewToday() {
   const done = mine(S.walks).filter(w => w.end);
   const last = [...done].sort((a, b) => b.end - a.end)[0];
   const today = done.filter(w => w.day === k);
-  const tile = type => { const T = EVENT_TYPES[type], l = lastEvent(type); return `<button class="tile" data-log="${type}"><span class="ti">${T.icon}</span><b>${T.label}</b><small>${l ? ago(l.at) : 'עוד לא'}</small></button>`; };
+  const lastFood = lastEvent('food'), foodToday = mine(S.feeds).filter(e => evType(e) === 'food' && e.day === k).length;
   return `
   ${ph ? `<div class="photo" style="background-image:url(${ph.src});background-position:${ph.pos}">
     <div class="photo-cap"><img src="${dogPic()}" alt="" class="avatar big">${greeting()}</div></div>`
@@ -363,11 +363,14 @@ function viewToday() {
   ${aw ? `<button class="walkbar" data-act="openWalk"><span>🦮 בטיול עכשיו · ${esc(aw.by)}</span><b data-timer="${aw.start}">${clock(Date.now() - aw.start)}</b></button>`
     : `<button class="primary go" data-act="startWalk">🦮 יוצאים לטיול</button>`}
   <div class="muted small center lastline">${last ? `טיול אחרון ${ago(last.end)} (${esc(last.by)}, ${last.duration} דק׳)` : 'עוד לא נרשמו טיולים'} · היום ${today.length} טיולים</div>
-  <div class="tiles">${tile('food')}${tile('teeth')}${tile('bath')}${tile('brush')}</div>
 
-  ${medsToday(k)}
+  <h2>🍖 אוכל</h2>
+  <button class="bigaction" data-log="food"><span class="ti">🍖</span><span class="grow"><b>האכלתי</b><small>${lastFood ? `אחרונה ${ago(lastFood.at)} · היום ${foodToday} פעמים` : 'עוד לא נרשמה האכלה'}</small></span><span class="plus">+</span></button>
 
-  <h2>תורנות טיולים היום</h2>
+  <h2>💊 תרופות</h2>
+  ${medsList(k) || `<p class="muted small card">אין תרופות להיום. מוסיפים תרופה בהגדרות ← תרופות.</p>`}
+
+  <h2>📅 תורנות טיולים היום</h2>
   <section class="card list">
     ${S.settings.slots.map(s => {
       const who = assigneeFor(k, s.id), w = slotWalk(k, s.id);
@@ -385,10 +388,10 @@ function viewToday() {
   </section>`;
 }
 
-function medsToday(k) {
+function medsList(k) {
   const due = medsDue(k);
   if (!due.length) return '';
-  return `<h2>תרופות היום</h2><section class="card list">
+  return `<section class="card list">
     ${due.map(({ med, time, log }) => `<div class="item ${log ? 'done' : atTime(new Date(), time) < Date.now() ? 'late' : ''}">
       <div class="when"><b>💊</b><span>${time}</span></div>
       <div class="grow"><b>${esc(med.name)}</b> <span class="muted">${esc(med.dose)}</span>
@@ -396,6 +399,19 @@ function medsToday(k) {
       ${log ? `<button class="link small" data-undomed="${log.id}">ביטול</button>` : `<button class="small primary" data-givemed="${med.id}|${time}">ניתן</button>`}
     </div>`).join('')}
   </section>`;
+}
+
+function viewCare() {
+  const tile = type => { const T = EVENT_TYPES[type], l = lastEvent(type); return `<button class="tile" data-log="${type}"><span class="ti">${T.icon}</span><b>${T.label}</b><small>${l ? ago(l.at) : 'עוד לא'}</small></button>`; };
+  const hist = mine(S.feeds).filter(e => evType(e) !== 'food').sort((a, b) => b.at - a.at).slice(0, 60);
+  return `<h2>🛁 היגיינה</h2>
+  <div class="tiles three">${tile('teeth')}${tile('bath')}</div>
+  <h2>🪮 טיפוח</h2>
+  <div class="tiles three">${tile('brush')}</div>
+  <h3>היסטוריה</h3>
+  ${hist.length ? `<section class="card list">${hist.map(e => `<div class="item" data-editev="${e.id}"><div class="when"><b>${EVENT_TYPES[evType(e)].icon}</b><span>${hm(new Date(e.at))}</span></div>
+    <div class="grow"><b>${EVENT_TYPES[evType(e)].label}</b> <span class="muted small">${fmtDay(e.day)} · ${esc(e.by)}</span>${e.notes ? `<div class="muted small">${esc(e.notes)}</div>` : ''}</div></div>`).join('')}</section>`
+    : emptyPic('לחיצה אחת על כפתור רושמת את הטיפול עם השעה.')}`;
 }
 
 function viewLog() {
@@ -423,31 +439,30 @@ function viewLog() {
   ${Object.entries(byDay).map(([day, list]) => `<h3>${fmtDay(day)}</h3><section class="card list">${list.join('')}</section>`).join('') || emptyPic('עוד אין רישומים. התחילו בכפתור "יוצאים לטיול".')}`;
 }
 
-function viewMeds() {
+function setMeds() {
   const list = mine(S.meds);
   return `
-  <div class="row between"><h2>תרופות</h2><button class="primary small" data-act="addMed">+ הוספת תרופה</button></div>
-  <section class="card list">
+  <button class="primary wide" data-act="addMed">+ הוספת תרופה</button>
+  <section class="card list" style="margin-top:10px">
     ${list.map(m => { const nd = nextDue(m); return `<div class="item ${m.paused || !nd ? 'dim' : ''}" data-editmed="${m.id}">
       <div class="when"><b>💊</b></div>
       <div class="grow"><b>${esc(m.name)}</b> <span class="muted">${esc(m.dose)}</span>
         <div class="muted small">🔁 ${repeatText(m)} · ${(m.times || []).join(', ')}${m.paused ? ' · מושהית' : nd && nd !== dayKey() ? ` · הבא: ${fmtDay(nd)}` : ''}</div>
         ${m.notes ? `<div class="muted small">${esc(m.notes)}</div>` : ''}</div>
       <span class="muted">‹</span></div>`; }).join('') || emptyPic('אין תרופות. הוסיפו תרופה ונזכיר לתת אותה בזמן, כל יום, כל שבוע או כל חודש.')}
-  </section>
-  ${medsToday(dayKey())}`;
+  </section>`;
 }
 
 const SET_PAGES = {
-  users: ['👥', 'משתמשים'], dogs: ['🐕', 'כלבים'], rota: ['📅', 'תורנויות וזמני טיול'],
+  meds: ['💊', 'תרופות'], users: ['👥', 'משתמשים'], dogs: ['🐕', 'כלבים'], rota: ['📅', 'תורנויות וזמני טיול'],
   reminders: ['🔔', 'תזכורות'], device: ['📱', 'המכשיר הזה'], sync: ['👨‍👩‍👧', 'סנכרון משפחתי']
 };
 function viewSettings() {
   if (!setPage) return `<h2>הגדרות</h2><section class="card list menu">
     ${Object.entries(SET_PAGES).map(([k, [i, t]]) => `<button class="item" data-setpage="${k}"><span class="mi">${i}</span><span class="grow">${t}</span><span class="muted">‹</span></button>`).join('')}
-    </section><p class="muted small center">יומן הכלבה · גרסה 0.4</p>`;
+    </section><p class="muted small center">יומן הכלבה · גרסה 0.5</p>`;
   const [i, t] = SET_PAGES[setPage];
-  return `<button class="link back" data-setpage="">› הגדרות</button><h2>${i} ${t}</h2>` + ({ users: setUsers, dogs: setDogs, rota: setRota, reminders: setReminders, device: setDevice, sync: setSync }[setPage])();
+  return `<button class="link back" data-setpage="">› הגדרות</button><h2>${i} ${t}</h2>` + ({ meds: setMeds, users: setUsers, dogs: setDogs, rota: setRota, reminders: setReminders, device: setDevice, sync: setSync }[setPage])();
 }
 const setUsers = () => `<section class="card list">
   ${S.settings.members.map((m, i) => `<div class="item">${avatar(m)}<b class="grow">${esc(m)}${m === me() ? ' <span class="muted small">(אני)</span>' : ''}</b>
@@ -503,7 +518,7 @@ function setSync() {
   </section>`;
 }
 
-const VIEWS = { today: viewToday, log: viewLog, meds: viewMeds, settings: viewSettings };
+const VIEWS = { today: viewToday, care: viewCare, log: viewLog, settings: viewSettings };
 
 function render() {
   if (!S) return;

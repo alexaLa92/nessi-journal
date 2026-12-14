@@ -131,7 +131,7 @@ button.go { width: 100%; padding: 20px; font-size: 1.35rem; border-radius: 18px;
 .item input.grow { margin: 0; }
 .finish-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; } .finish-head h2 { margin: 0; }
 #toast { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
-#toast button { background: none; border: 0; color: #9fe3cf; min-height: 0; padding: 2px 4px; font-weight: 700; pointer-events: auto; }
+#toast button { background: none; border: 0; color: inherit; text-decoration: underline; min-height: 0; padding: 2px 4px; font-weight: 700; pointer-events: auto; }
 #toast.show { pointer-events: auto; }
 
 /* מסך טיול */
@@ -158,3 +158,9 @@ button.go { width: 100%; padding: 20px; font-size: 1.35rem; border-radius: 18px;
 .round.big.on { background: #3b2a12; color: #f0a04b; box-shadow: 0 0 0 3px #f0a04b inset; }
 .wv-end { width: 100%; max-width: 440px; padding: 18px; font-size: 1.25rem; border-radius: 18px; background: #f0a04b; border-color: #f0a04b; color: #2b1a08; }
 dialog h2:focus { outline: none; }
+.bigaction { width: 100%; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 18px; text-align: start; }
+.bigaction .ti { font-size: 2rem; } .bigaction b { display: block; font-size: 1.15rem; } .bigaction small { color: var(--muted); }
+.bigaction .plus { font-size: 1.6rem; color: var(--pri); font-weight: 700; }
+.bigaction:active { transform: scale(.98); }
+.tiles.three { grid-template-columns: repeat(2, 1fr); } .tiles.three .tile { padding: 18px 6px; font-size: .95rem; } .tiles.three .ti { font-size: 2.2rem; }
+.tiles.three .tile:only-child { grid-column: span 2; }
