@@ -11,7 +11,9 @@ const DEFAULT_SETTINGS = {
     { id: 'evening', label: 'ערב', time: '19:00' },
     { id: 'night', label: 'לילה', time: '22:30' }
   ],
-  remindBefore: 10
+  remindBefore: 10,
+  medNag: 30,
+  walkGoal: 30
 };
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

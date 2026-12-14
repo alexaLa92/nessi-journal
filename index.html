@@ -14,16 +14,17 @@
 </head>
 <body>
 <header class="top">
-  <h1 id="title">יומן הכלבה</h1>
+  <h1 id="title" role="button" tabindex="0">יומן הכלבה</h1>
   <button id="whoami" class="chip" type="button"></button>
 </header>
 <main id="view"></main>
 <nav class="tabs">
   <button data-tab="today" class="active">🏠<span>היום</span></button>
-  <button data-tab="walks">🦮<span>טיולים</span></button>
+  <button data-tab="log">📖<span>יומן</span></button>
   <button data-tab="meds">💊<span>תרופות</span></button>
   <button data-tab="settings">⚙️<span>הגדרות</span></button>
 </nav>
+<div id="walkView" hidden></div>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
