@@ -199,7 +199,7 @@ function pickMe() {
 const PHOTOS = [
   { src: 'img/field.jpg', pos: '30% 35%' },
   { src: 'img/tree.jpg', pos: '50% 62%' },
-  { src: 'img/walk1.jpg', pos: '60% 8%' }
+  { src: 'img/walk1.jpg', pos: '70% 0%' }
 ];
 function greeting() {
   const h = new Date().getHours(), n = esc(S.settings.dogName);
