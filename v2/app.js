@@ -39,7 +39,7 @@ const ICON = Object.fromEntries(Object.entries({
 
 // ---------- נתונים ----------
 const base = () => ({ me: '', example: false, walks: [], feeds: [], meds: [], medlog: [], assign: [],
-  settings: { dogName: 'אמבר', members: ['הילה', 'גילי', 'בראל', 'ענבר'], rotas: { nessi: {} },
+  settings: { dogName: 'נסי', members: ['הילה', 'גילי', 'בראל', 'אמבר'], rotas: { nessi: {} },
     slots: [['morning', 'בוקר', '07:00'], ['noon', 'צהריים', '13:00'], ['evening', 'ערב', '19:00'], ['night', 'לילה', '22:30']].map(([id, label, time]) => ({ id, label, time })) } });
 function example() {
   const s = base(), now = Date.now(), M = s.settings.members, today = dayKey();
@@ -60,7 +60,9 @@ function example() {
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch { }
 S = S ? { ...base(), ...S } : example();
-if (S.settings.dogName === 'נסי') S.settings.dogName = 'אמבר'; // נתונים שנשמרו לפני שינוי השם
+// נתונים שנשמרו בניסיון לפני תיקון השמות: הכלבה נסי, ובת/בן המשפחה אמבר (לא ענבר), בכל הרישומים
+if (S.settings.dogName === 'אמבר') S.settings.dogName = 'נסי';
+S = JSON.parse(JSON.stringify(S).replaceAll('"ענבר"', '"אמבר"'));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } render(); };
 // כל שינוי עובר כאן, ולכן כל שינוי ניתן לביטול
 function change(msg, fn) {
