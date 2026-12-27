@@ -106,3 +106,4 @@ tr:first-child button { background: var(--soft); color: var(--sky); font-weight:
 dl { margin: 0 0 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px } dl div { background: var(--soft); border-radius: 18px; padding: 12px 16px }
 dt { color: var(--mute); font-size: 16px } dd { margin: 0; font-size: 23px; font-weight: 700; line-height: 1.25 } dd small { display: block; font-size: 15px }
 .call { display: flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none } input[type=tel] { text-align: right }
+.plus { color: var(--sky); font-size: 30px; font-weight: 500; line-height: 1; padding-inline: 8px }

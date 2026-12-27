@@ -170,7 +170,7 @@ function today() {
     </section>
     <section class="act head"><span class="ic">${ICON.food}</span><div><h2>אוכל</h2><p class="mute">${meals.length ? 'היום: ' + meals.map(f => `${hm(f.at)} ${esc(f.by)}`).join(', ') : 'היום עוד לא אכלה'}</p></div><button class="main" data-a="feed">האכלתי</button></section>
     ${medsToday().map(({ m, time, day, log }) => `<section class="act head"><span class="ic">${ICON.med}</span><div><h2>${esc(m.name)}</h2><p class="${!log && at(day, time) < Date.now() - 6e4 ? 'late' : 'mute'}">${log ? `${esc(log.by)}, ${hm(log.at)}` : `${time}${m.dose ? ' · ' + esc(m.dose) : ''}`}</p></div>${log ? `<span class="done">${ICON.ok}ניתנה</span>` : `<button class="main" data-a="med" data-id="${esc(m.id)}" data-t="${time}" data-d="${day}">נתתי</button>`}</section>`).join('')}
-    <button class="wide text" style="margin-top:8px" data-a="other">מקלחת, סירוק או שיניים</button>
+    <section class="act head"><span class="ic">${ICON.brush}</span><div><h2>טיפוח</h2><p class="mute">מקלחת, סירוק, שיניים</p></div><button class="main" data-a="other">+ הוספה</button></section>
     <p class="demo">גרסת ניסיון, נשמרת רק במכשיר הזה. ${S.example ? 'הרישומים הם דוגמה. <button data-a="clear">להתחיל ריק</button>' : ''}</p>
   </div>`;
 }
@@ -230,7 +230,7 @@ const SHEETS = {
   fed: ({ t, by }) => [`<h2>רגע, נראה שכבר אכלה</h2><p>${esc(by)} רשם/ה אוכל ב-${hm(t)} (${ago(t)}).</p><button type="button" class="main big" style="margin:0" data-a="close">אז לא נותנים שוב</button><button class="soft wide" value="ok">לרשום ארוחה נוספת</button>`, () => logFeed('food')],
   turn: ({ day, slot }) => { const s = S.settings.slots.find(x => x.id === slot); return [`<h2>מי יוצא לטיול ${esc(s.label)}?</h2><p class="mute">רק ל${day === dayKey() ? 'היום' : 'מחר'}. התורות הקבועות לא משתנות.</p>${chips('m', S.settings.members.map(m => [m, m]), turnOf(day, slot), 'xl')}${ok('שמירה')}${close()}`,
     v => v.m && change(`${v.m} בטיול ${s.label}`, () => put('assign', { id: `${day}_${slot}`, member: v.m, by: S.me, at: Date.now() }))]; },
-  other: () => [`<h2>מה עשיתם?</h2>${['bath', 'brush', 'teeth'].map(k => { const l = S.feeds.filter(f => f.type === k).sort((a, b) => b.at - a.at)[0]; return `<button type="button" class="row" data-a="care" data-k="${k}"><span class="ic">${ICON[k]}</span><span><b>${KINDS[k]}</b><span class="mute">${l ? 'בפעם האחרונה ' + ago(l.at) : 'עוד לא נרשם'}</span></span></button>`; }).join('')}${close()}`],
+  other: () => [`<h2>מה להוסיף?</h2>${['bath', 'brush', 'teeth'].map(k => { const l = S.feeds.filter(f => f.type === k).sort((a, b) => b.at - a.at)[0]; return `<button type="button" class="row" data-a="care" data-k="${k}"><span class="ic">${ICON[k]}</span><span><b>${KINDS[k]}</b><span class="mute">${l ? 'בפעם האחרונה ' + ago(l.at) : 'עוד לא נרשם'}</span></span><span class="plus" aria-hidden="true">+</span></button>`; }).join('')}${close()}`],
   edit: ({ k, id }) => {
     const x = S[k].find(y => y.id === id), t = x.start || x.at, walk = k === 'walks';
     return [`<h2>${walk ? 'טיול' : k === 'medlog' ? esc(x.name || 'תרופה') : KINDS[x.type || 'food']}</h2>${walk ? peePoop(x) + stepper(x.duration) : ''}
