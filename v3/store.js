@@ -1,18 +1,8 @@
 // שכבת הנתונים של v3. אותו מסד ואותו מבנה כמו v2, ולכן שתי הגרסאות רואות את אותם רישומים.
 import { firebaseConfig } from './firebase-config.js';
+import { DEFAULTS } from './schedule.js';
 
 export const COLS = ['walks', 'meds', 'medlog', 'assign', 'feeds'];
-const DEFAULTS = {
-  dogName: 'נסי',
-  members: ['הילה', 'גילי', 'בראל', 'אמבר'],
-  // שם לתצוגה בלבד: הרישומים הישנים נשארים כמו שהם, ו-v2 ממשיכה לעבוד
-  aliases: { 'ענבר': 'אמבר' },
-  slots: [
-    { id: 'morning', label: 'בוקר', time: '07:00' }, { id: 'noon', label: 'צהריים', time: '13:00' },
-    { id: 'evening', label: 'ערב', time: '19:00' }, { id: 'night', label: 'לילה', time: '22:30' }
-  ],
-  remindBefore: 10, medNag: 30
-};
 const empty = () => ({ settings: {}, ...Object.fromEntries(COLS.map(c => [c, []])) });
 const LOCAL = 'dog-state', FAMILY = 'dog-family', FAMILY_OK = 'dog-family-ok', FAMILY_NEW = 'dog-family-new';
 const readLocal = () => ({ ...empty(), ...JSON.parse(localStorage.getItem(LOCAL) || 'null') });
@@ -62,6 +52,8 @@ class CloudStore extends Store {
       ...COLS.map(c => listen(fs.collection(this.root, c), q => { this.raw[c] = q.docs.map(d => ({ ...d.data(), id: d.id })); }))
     ]);
   }
+  // שדה בודד בתוך ההגדרות, בלי לדרוס מה שטלפון אחר כתב לידו. בלי ערך: ריקון
+  setPath(path, v) { return this.fs.updateDoc(this.root, { [`settings.${path}`]: v ?? null }).catch(e => console.error(e)); }
   ref(col, id) { return this.fs.doc(this.fs.collection(this.root, col), id); }
   fail(e) { console.error(e); this.onError?.(e); }
   // לא מחכים לשרת: Firestore שומר במכשיר ושולח כשיש רשת

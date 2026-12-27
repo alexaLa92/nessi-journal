@@ -1,16 +1,13 @@
 // נסי בקצרה, v3. הנתונים משותפים לכל המשפחה דרך store.js.
 import { openStore, familyId, joinFamily, leaveFamily, newFamily } from './store.js';
+import { uid, pad, shift, weekday, medDue, whoseTurn } from './schedule.js';
+import { pushState, syncPush, stopPush } from './push.js';
 const HOUR = 36e5, FED_RECENTLY = 3 * HOUR;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const pad = n => String(n).padStart(2, '0');
 const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const at = (day, time) => new Date(`${day}T${time}`).getTime();
-const shift = (day, n) => { const d = new Date(`${day}T12:00`); d.setDate(d.getDate() + n); return dayKey(d); };
-const weekday = day => new Date(`${day}T12:00`).getDay();
-const daysBetween = (a, b) => Math.round((at(b, '12:00') - at(a, '12:00')) / 864e5);
 const WEEK = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const REPEAT = { daily: 'כל יום', weekly: 'כל שבוע', monthly: 'כל חודש', interval: 'כל כמה ימים', once: 'פעם אחת' };
 const KINDS = { food: 'אוכל', bath: 'מקלחת', brush: 'סירוק', teeth: 'צחצוח שיניים' };
@@ -62,7 +59,7 @@ const drop = (col, id) => { const before = S[col].find(x => x.id === id); if (!b
 const patch = p => { const before = Object.fromEntries(Object.keys(p).map(k => [k, S.settings[k] ?? null])); tx?.push(() => store.patch(before)); store.patch(p); };
 
 const rota = () => S.settings.rotas?.[dogId()] || S.settings.rota || {};
-const turnOf = (day, slot) => (S.assign.find(a => a.id === `${day}_${slot}`) || {}).member || rota()[weekday(day)]?.[slot] || '';
+const turnOf = (day, slot) => whoseTurn(S.settings, S.assign, dogId(), day, slot);
 const active = () => S.walks.find(w => !w.end);
 const slotDone = (day, slot) => S.walks.some(w => w.day === day && w.slot === slot);
 function nextSlot() {
@@ -72,12 +69,6 @@ function nextSlot() {
 function guessSlot(t) {
   const day = dayKey(t);
   return S.settings.slots.map(s => [Math.abs(at(day, s.time) - t), s.id]).filter(([d, id]) => d < 2.5 * HOUR && !slotDone(day, id)).sort((a, b) => a[0] - b[0])[0]?.[1] || '';
-}
-function medDue(m, day) {
-  if (m.paused || day < m.start || (m.end && day > m.end)) return false;
-  const n = daysBetween(m.start, day), d = new Date(`${day}T12:00`);
-  return { weekly: n % 7 === 0, interval: n % (+m.every || 1) === 0, once: n === 0,
-    monthly: d.getDate() === Math.min(+m.start.slice(8), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) }[m.repeat] ?? true;
 }
 const medsOn = day => S.meds.filter(m => medDue(m, day)).flatMap(m => m.times.map(time => ({ m, time, day, log: S.medlog.find(l => l.medId === m.id && l.day === day && l.time === time) }))).sort((a, b) => a.time.localeCompare(b.time));
 // אחרי חצות עדיין מוצגת תרופה מאתמול שלא נרשמה ב-6 השעות האחרונות
@@ -184,8 +175,8 @@ const settings = () => `<div class="col page"><h1>הגדרות</h1>
   <button class="soft wide" style="margin-top:12px" data-a="member">הוספת בן או בת משפחה</button>
   <h2>חיבור המשפחה</h2>${store.cloud ? `<p>מחובר. כל רישום מופיע אצל כולם.</p><p class="mute">קוד המשפחה: <bdi class="code">${esc(familyId())}</bdi></p><button class="soft wide" style="margin-top:12px" data-a="invite">שליחת הזמנה</button><button class="text wide" data-a="leave">התנתקות</button>`
     : '<p class="mute">כדי לראות את הרישומים של כולם צריך קוד משפחה. הוא מופיע בהגדרות אצל מי שכבר מחובר.</p><button class="main big" data-a="join">יש לי קוד משפחה</button><button class="text wide" data-a="create">ליצור משפחה חדשה</button>'}
-  <h2>תזכורות</h2>${{ granted: '<p>פעילות. הן קופצות כשהאפליקציה פתוחה או הייתה פתוחה לאחרונה.</p>', denied: '<p>חסומות. אפשר לפתוח אותן בהגדרות הטלפון.</p>', default: '<p class="mute">לפני התור שלך, כשטיול לא נרשם וכשתרופה לא ניתנה.</p><button class="soft wide" style="margin-top:12px" data-a="notifOn">הפעלת תזכורות</button>', none: '<p class="mute">באייפון צריך קודם להוסיף את האפליקציה למסך הבית ולפתוח אותה משם.</p>' }[notifState()]}
-  <p class="demo">נסי בקצרה, גרסה 3.0</p></div>`;
+  <h2>תזכורות</h2>${{ granted: { on: '<p>פעילות, גם כשהאפליקציה סגורה.</p>', wait: '<p>פעילות כשהאפליקציה פתוחה. החיבור לתזכורות עם אפליקציה סגורה מתבצע עכשיו.</p>', off: '<p>פעילות כשהאפליקציה פתוחה או הייתה פתוחה לאחרונה.</p>' }[pushState(store, S.settings)], denied: '<p>חסומות. אפשר לפתוח אותן בהגדרות הטלפון.</p>', default: '<p class="mute">לפני התור שלך, כשטיול לא נרשם וכשתרופה לא ניתנה.</p><button class="soft wide" style="margin-top:12px" data-a="notifOn">הפעלת תזכורות</button>', none: '<p class="mute">באייפון צריך קודם להוסיף את האפליקציה למסך הבית ולפתוח אותה משם.</p>' }[notifState()]}
+  <p class="demo">נסי בקצרה, גרסה 3.1</p></div>`;
 const notifState = () => 'Notification' in window ? Notification.permission : 'none';
 
 // ---------- הכרטיס של נסי ----------
@@ -217,7 +208,7 @@ function render() {
 const vals = () => { const d = new FormData($('#form')); return { ...Object.fromEntries(d), did: d.getAll('did'), times: d.getAll('times') }; };
 const SHEETS = {
   who: ({ then }) => [`<h2>מי רושם במכשיר הזה?</h2>${chips('me', S.settings.members.map(m => [m, nm(m)]), me(), 'xl')}${ok('זה אני')}`,
-    v => { if (!v.me) return; localStorage.setItem('dog-me', v.me); render(); if (then) A[then.a](then); }],
+    v => { if (!v.me) return; localStorage.setItem('dog-me', v.me); syncPush(store, S.settings, v.me); render(); if (then) A[then.a](then); }],
   walk: ({ w, late }) => [`<h2>איך היה הטיול?</h2>${late ? '<p class="late">הטיול נשאר פתוח הרבה זמן. כדאי לבדוק את המשך.</p>' : ''}${peePoop(w)}${stepper(w.duration)}<label><span>הערות (לא חובה)</span><textarea name="notes" rows="2" placeholder="למשל: פגשה חברים, משכה ברצועה">${esc(w.notes)}</textarea></label>${ok('שמירה')}${close('עוד לא, חזרה')}`,
     v => { const duration = +v.duration, start = w.live ? w.start : Date.now() - duration * 6e4, { live, ...x } = w;
       change('הטיול נרשם', () => put('walks', { ...x, by: x.by || me(), notes: v.notes.trim(), start, day: dayKey(start), slot: w.live ? w.slot : guessSlot(start), end: start + duration * 6e4, duration, pee: v.did.includes('pee'), poop: v.did.includes('poop') })); }],
@@ -257,7 +248,7 @@ const SHEETS = {
     v => { const n = v.name.trim(); if (!n || S.settings.members.some(m => m !== id && nm(m) === n)) return n && toast('השם הזה כבר קיים');
       if (n !== nm(id)) change(id ? 'השם עודכן' : `${n} במשפחה`, () => patch(id ? { aliases: { ...S.settings.aliases, [id]: n } } : { members: [...S.settings.members, n] })); }],
   join: () => [`<h2>מה קוד המשפחה?</h2><label><span>קוד</span><input type="text" name="code" dir="ltr" autocapitalize="off" autocomplete="off" minlength="10" required></label>${ok('חיבור')}${close()}`, v => { joinFamily(v.code.trim().toLowerCase()); location.reload(); }],
-  leave: () => [`<h2>להתנתק מהמשפחה?</h2><p>הרישומים של המשפחה נשארים. כדי לחזור צריך את הקוד: <bdi class="code">${esc(familyId())}</bdi></p><button type="button" class="main big" style="margin:0" data-a="close">להישאר</button><button class="soft wide" value="ok">התנתקות</button>`, () => { leaveFamily(); location.reload(); }]
+  leave: () => [`<h2>להתנתק מהמשפחה?</h2><p>הרישומים של המשפחה נשארים. כדי לחזור צריך את הקוד: <bdi class="code">${esc(familyId())}</bdi></p><button type="button" class="main big" style="margin:0" data-a="close">להישאר</button><button class="soft wide" value="ok">התנתקות</button>`, async () => { await stopPush(store); leaveFamily(); location.reload(); }]
 };
 const timeRow = t => `<div><input type="time" name="times" value="${t}" required aria-label="שעה"><button type="button" class="x" data-a="rmTime" aria-label="הסרת השעה">×</button></div>`;
 const sortSlots = l => l.sort((a, b) => a.time.localeCompare(b.time));
@@ -322,7 +313,7 @@ const A = {
     const url = `${location.origin}${location.pathname}?join=${familyId()}`, text = `הצטרפו ליומן של ${dogName()}`;
     try { if (navigator.share) await navigator.share({ title: text, text, url }); else { await navigator.clipboard.writeText(`${text}: ${url}`); toast('הקישור הועתק'); } } catch { }
   },
-  notifOn: async () => { await Notification.requestPermission(); render(); },
+  notifOn: async () => { await Notification.requestPermission(); await syncPush(store, S.settings, me()); render(); },
   retry: () => location.reload(),
   offline: () => { leaveFamily(); location.reload(); }
 };
@@ -345,7 +336,7 @@ async function notify(title, body, tag) {
 const once = (key, fn) => { const k = `dog-n-${key}`; if (!localStorage.getItem(k)) { localStorage.setItem(k, '1'); fn(); } };
 let turns = null;
 function remind() {
-  if (!S) return;
+  if (!S || pushState(store, S.settings) === 'on') return; // שירות התזכורות שולח, ולא צריך פעמיים
   const k = dayKey(), now = Date.now(), iam = me(), dog = dogName(), aw = active(), nag = (S.settings.medNag || 30) * 6e4;
   for (const s of S.settings.slots) {
     const t = at(k, s.time), who = turnOf(k, s.id);
@@ -379,7 +370,7 @@ async function boot() {
   }
   clearTimeout(slow);
   store.onError = () => toast('הרישום לא נשמר אצל כולם. כדאי לבדוק את החיבור');
-  store.on(state => { load(state); render(); remind(); });
+  store.on(state => { load(state); render(); remind(); syncPush(store, S.settings, me()); });
   setInterval(() => { if (!sheet && view === 'today') render(); remind(); }, 3e4);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!sheet) render(); remind(); } });
 }
