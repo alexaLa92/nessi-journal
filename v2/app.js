@@ -34,6 +34,7 @@ const ICON = Object.fromEntries(Object.entries({
   teeth: '<path d="M12 6c-2-2-7-2-7 3 0 4 2 5 2 9 0 3 3 2 3-1 0-2 1-3 2-3s2 1 2 3c0 3 3 4 3 1 0-4 2-5 2-9 0-5-5-5-7-3z"/>',
   home: '<path d="m3 11 9-8 9 8M6 9v11h12V9"/>', log: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   set: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>',
+  phone: '<path d="M5 3h4l2 5-3 2c1 3 3 5 6 6l2-3 5 2v4c0 1-1 2-2 2C11 21 3 13 3 5c0-1 1-2 2-2z"/>',
   ok: '<path d="m5 12 5 5 9-10"/>'
 }).map(([k, p]) => [k, `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`]));
 
@@ -54,7 +55,7 @@ function example() {
     [['07:40', 1], ['18:10', 0]].forEach(([t, m], i) => { if (at(day, t) < now) s.feeds.push({ id: `f${d}${i}`, type: 'food', day, at: at(day, t), by: M[m], notes: '' }); });
   }
   const b = shift(today, -3); s.feeds.push({ id: 'b1', type: 'bath', day: b, at: at(b, '16:00'), by: M[2], notes: '' });
-  const lw = s.walks.at(-1); if (lw) lw.pee = lw.poop = false; // כדי שיראו המלצה בדוגמה
+  const lw = s.walks.at(-1); if (lw) lw.pee = lw.poop = false; // כדי שיראו "שימו לב" בדוגמה
   s.meds.push({ id: 'm1', name: 'תרופה לדוגמה', dose: 'כדור אחד עם האוכל', repeat: 'daily', times: ['20:00'], start: shift(today, -6) });
   return s;
 }
@@ -96,9 +97,9 @@ const medsOn = day => S.meds.filter(m => medDue(m, day)).flatMap(m => m.times.ma
 const medsToday = () => [...medsOn(shift(dayKey(), -1)).filter(x => !x.log && Date.now() - at(x.day, x.time) < 6 * HOUR), ...medsOn(dayKey())];
 const isFood = f => (f.type || 'food') === 'food';
 
-// ---------- המלצות ----------
+// ---------- שימו לב ----------
 // הכללים קבועים בכוונה, בלי מסך הגדרות. מבוססים על מה שנרשם, ולכן הניסוח הוא "לא נרשם".
-const RULES = { walk: 8, medLate: .5, medAsk: 6, vetPee: 24, poop: 12, vetPoop: 48, vetFood: 24, quietFrom: 23, quietTo: 7 };
+const RULES = { walk: 8, medLate: .5, medAsk: 6, longPee: 24, poop: 12, longPoop: 48, longFood: 24, quietFrom: 23, quietTo: 7 };
 function tips() {
   if (active()) return [];
   const now = Date.now(), h = new Date().getHours(), quiet = h >= RULES.quietFrom || h < RULES.quietTo, out = [], since = t => (now - t) / HOUR;
@@ -107,20 +108,20 @@ function tips() {
   if (last) {
     // כמה זמן עבר מהפעם האחרונה שנרשם, ורק אם מאז היה טיול בלי
     const gap = k => last[k] ? 0 : since((walks.findLast(w => w[k]) || walks[0]).end), pee = gap('pee'), poop = gap('poop');
-    if (pee >= RULES.vetPee) add(0, `vetpee_${last.id}`, 'לא נרשם פיפי כבר יממה', 'אם באמת לא עשתה, להתקשר לווטרינר עכשיו.');
-    else if (!last.pee) add(2, `pee_${last.id}`, 'לא נרשם פיפי בטיול האחרון', 'כדאי לצאת שוב בקרוב. אם היא מתאמצת ולא יוצא, זה דחוף: לווטרינר.');
-    if (poop >= RULES.vetPoop) add(0, `vetpoop_${last.id}`, 'לא נרשם קקי כבר יומיים', 'אם באמת לא עשתה, כדאי להתקשר לווטרינר.');
+    if (pee >= RULES.longPee) add(0, `longpee_${last.id}`, 'לא נרשם פיפי כבר יממה', 'כדאי לבדוק אם עשתה ולא סימנו.');
+    else if (!last.pee) add(2, `pee_${last.id}`, 'לא נרשם פיפי בטיול האחרון', 'כדאי לצאת שוב בקרוב.');
+    if (poop >= RULES.longPoop) add(0, `longpoop_${last.id}`, 'לא נרשם קקי כבר יומיים', 'כדאי לבדוק אם עשתה ולא סימנו.');
     else if (poop >= RULES.poop) add(5, `poop_${last.id}`, 'לא נרשם קקי בטיול האחרון', 'בטיול הבא כדאי לתת לה קצת יותר זמן.');
     if (!quiet && since(last.end) >= RULES.walk) add(3, `walk_${last.id}`, `עברו ${Math.floor(since(last.end))} שעות מהטיול האחרון`, 'כדאי לצאת בהקדם, גם לסיבוב קצר.');
   }
   for (const { m, time, day, log } of medsToday()) {
     const late = since(at(day, time)); if (log || late < RULES.medLate) continue;
     const next = m.times.filter(t => t > time).map(t => at(day, t))[0], ask = late >= RULES.medAsk || (next && next - now < now - at(day, time));
-    add(1, `med_${m.id}_${day}_${time}`, `${m.name}: עוד לא נרשם שניתנה`, ask ? 'עבר הרבה זמן. כדאי לשאול את הווטרינר אם לתת עכשיו או לדלג. לא נותנים מנה כפולה.' : `הייתה צריכה להינתן ב-${time}. כדאי לתת עכשיו, אם ההוראות של התרופה מאפשרות.`);
+    add(1, `med_${m.id}_${day}_${time}`, `${m.name}: עוד לא נרשם שניתנה`, ask ? 'עבר הרבה זמן. כדאי לבדוק בהוראות אם לתת עכשיו או לדלג. לא נותנים מנה כפולה.' : `הייתה צריכה להינתן ב-${time}. כדאי לתת עכשיו, אם ההוראות של התרופה מאפשרות.`);
   }
   // משווים למספר הארוחות הרגיל עד השעה הזאת בשבוע האחרון
   const food = S.feeds.filter(isFood).sort((a, b) => a.at - b.at), lastFood = food.at(-1);
-  if (lastFood && since(lastFood.at) >= RULES.vetFood) add(0, `vetfood_${lastFood.id}`, 'לא נרשם אוכל כבר יממה', 'אם היא מסרבת לאכול, כדאי להתקשר לווטרינר.');
+  if (lastFood && since(lastFood.at) >= RULES.longFood) add(0, `longfood_${lastFood.id}`, 'לא נרשם אוכל כבר יממה', 'כדאי לבדוק אם אכלה ולא רשמו.');
   else if (!quiet) {
     const until = hm(now - HOUR), days = [1, 2, 3, 4, 5, 6, 7].map(n => food.filter(f => f.day === shift(dayKey(), -n))).filter(d => d.length).map(d => d.filter(f => hm(f.at) <= until).length).sort((a, b) => a - b);
     const usual = days.length >= 3 ? days[Math.floor((days.length - 1) / 2)] : h >= 10 ? 1 : 0, n = food.filter(f => f.day === dayKey()).length;
@@ -129,7 +130,7 @@ function tips() {
   const hidden = S.hiddenTips || [];
   return out.filter(t => !hidden.includes(t.key)).sort((a, b) => a.rank - b.rank);
 }
-const tipBox = list => !list.length ? '' : `<section class="tips" aria-label="המלצות">${(allTips ? list : list.slice(0, 1)).map(t => `<div class="${t.rank ? '' : 'vet'}"><span><b>${esc(t.title)}</b>${esc(t.text)}</span><button class="x" data-a="hideTip" data-id="${esc(t.key)}" aria-label="הסתרת ההמלצה">×</button></div>`).join('')}${list.length > 1 ? `<button class="text wide" data-a="tips">${allTips ? 'להציג פחות' : list.length === 2 ? 'ועוד המלצה אחת' : `ועוד ${list.length - 1} המלצות`}</button>` : ''}</section>`;
+const tipBox = list => !list.length ? '' : `<section class="tips"><h2>שימו לב</h2>${(allTips ? list : list.slice(0, 1)).map(t => `<div class="${t.rank ? '' : 'strong'}"><span><b>${esc(t.title)}</b>${esc(t.text)}</span><button class="x" data-a="hideTip" data-id="${esc(t.key)}" aria-label="הסתרה">×</button></div>`).join('')}${list.length > 1 ? `<button class="text wide" data-a="tips">${allTips ? 'להציג פחות' : list.length === 2 ? 'ועוד דבר אחד' : `ועוד ${list.length - 1} דברים`}</button>` : ''}</section>`;
 
 // ---------- רכיבים ----------
 const avatar = n => { const p = S.settings.memberPhotos?.[n], i = S.settings.members.indexOf(n); return p ? `<img class="av" src="${esc(p)}" alt="">` : `<span class="av m${i < 0 ? 'x' : i % 4}" aria-hidden="true">${esc(n ? n[0] : '?')}</span>`; };
@@ -190,16 +191,31 @@ function journal() {
 }
 
 const settings = () => `<div class="col page"><h1>הגדרות</h1>
-  <h2>תרופות</h2>${S.meds.map(m => `<button class="row" data-a="medEdit" data-id="${esc(m.id)}"><span class="ic">${ICON.med}</span><span><b>${esc(m.name)}</b><span class="mute">${m.paused ? 'מושהית' : `${REPEAT[m.repeat] || REPEAT.daily}, ${m.times.join(', ')}`}</span></span></button>`).join('')}
-  <button class="soft wide" style="margin-top:12px" data-a="medEdit">הוספת תרופה</button>
   <h2>טיולים קבועים</h2><p class="mute" style="margin-bottom:10px">${S.settings.slots.map(s => `${esc(s.label)} ${s.time}`).join(' · ')}</p><button class="soft wide" data-a="rota">מי יוצא ומתי</button><button class="soft wide" style="margin-top:8px" data-a="hours">שינוי שעות</button>
   <h2>המשפחה</h2>${S.settings.members.map(m => `<div class="row">${avatar(m)}<span><b>${esc(m)}</b></span><button class="x" data-a="rmMember" data-id="${esc(m)}" aria-label="הסרת ${esc(m)}">×</button></div>`).join('')}
   <button class="soft wide" style="margin-top:12px" data-a="addMember">הוספת בן או בת משפחה</button>
   <p class="demo">${S.example ? '' : '<button data-a="demo">להחזיר את נתוני הדוגמה</button>'}</p></div>`;
 
+// ---------- הכרטיס של נסי ----------
+const profile = () => ({ sex: 'נקבה', weight: '', weightAt: '', vet: {}, ...S.settings.profile });
+const setProfile = p => { S.settings.profile = { ...profile(), ...p }; };
+const telOf = v => String(v || '').replace(/[^\d+*]/g, '');
+const shortDate = d => `${+d.slice(8)}.${+d.slice(5, 7)}.${d.slice(0, 4)}`;
+function card() {
+  const p = profile(), v = p.vet, tel = telOf(v.phone);
+  return `<div class="col page">
+  <div class="id"><span class="pic" role="img" aria-label="תמונה של ${esc(S.settings.dogName)}"></span><h1>${esc(S.settings.dogName)}</h1></div>
+  <dl><div><dt>מין</dt><dd>${esc(p.sex)}</dd></div><div><dt>משקל</dt><dd>${p.weight ? `${esc(p.weight)} ק״ג<small>${p.weightAt ? 'נכון ל-' + shortDate(p.weightAt) : ''}</small>` : '<small>עוד לא מולא</small>'}</dd></div></dl>
+  <button class="soft wide" data-a="profile">עדכון פרטים</button>
+  <h2>תרופות</h2>${S.meds.map(m => `<button class="row" data-a="medEdit" data-id="${esc(m.id)}"><span class="ic">${ICON.med}</span><span><b>${esc(m.name)}</b><span class="mute">${m.paused ? 'מושהית' : `${REPEAT[m.repeat] || REPEAT.daily}, ${m.times.join(', ')}`}</span></span></button>`).join('')}
+  <button class="soft wide" style="margin-top:12px" data-a="medEdit">הוספת תרופה</button>
+  <h2>וטרינר</h2>${v.name || tel ? `<p><b>${esc(v.name || 'וטרינר')}</b>${v.address ? `<br>${esc(v.address)}` : ''}${v.phone ? `<br><bdi dir="ltr">${esc(v.phone)}</bdi>` : ''}</p>${tel ? `<a class="main big call" href="tel:${esc(tel)}">${ICON.phone}להתקשר לווטרינר</a>` : ''}<button class="text wide" data-a="vet">עריכת פרטי הווטרינר</button>`
+    : '<p class="mute">עם מספר טלפון יופיע כאן כפתור חיוג.</p><button class="soft wide" style="margin-top:12px" data-a="vet">הוספת וטרינר</button>'}</div>`;
+}
+
 function render() {
-  $('#view').innerHTML = { today, journal, settings }[view]();
-  $('#tabs').innerHTML = [['today', 'היום', 'home'], ['journal', 'יומן', 'log']].map(([v, t, i]) => `<button data-a="go" data-v="${v}" ${v === view ? 'aria-current="page"' : ''}>${ICON[i]}${t}</button>`).join('');
+  $('#view').innerHTML = { today, journal, card, settings }[view]();
+  $('#tabs').innerHTML = [['today', 'היום', 'home'], ['journal', 'יומן', 'log'], ['card', S.settings.dogName, 'walk']].map(([v, t, i]) => `<button data-a="go" data-v="${v}" ${v === view ? 'aria-current="page"' : ''}>${ICON[i]}${esc(t)}</button>`).join('');
 }
 
 // ---------- חלונות ----------
@@ -239,6 +255,10 @@ const SHEETS = {
     ${WEEK.map((d, i) => `<tr><th>${d}</th>${S.settings.slots.map(s => { const m = rota()[i]?.[s.id]; return `<td><button type="button" data-a="paint" data-s="${esc(s.id)}" data-d="${i}" aria-label="${d} ${esc(s.label)}: ${esc(m || 'לא נקבע')}">${m ? avatar(m) : '<span class="av none"></span>'}</button></td>`; }).join('')}</tr>`).join('')}</table></div>${ok('סיימתי')}`, () => toast('התורות נשמרו')],
   hours: () => [`<h2>שעות הטיולים</h2>${S.settings.slots.map(s => `<div class="slot"><input type="text" name="l_${esc(s.id)}" value="${esc(s.label)}" aria-label="שם הטיול"><input type="time" name="t_${esc(s.id)}" value="${s.time}" aria-label="שעה" required>${S.settings.slots.length > 1 ? `<button type="button" class="x" data-a="rmSlot" data-id="${esc(s.id)}" aria-label="הסרת ${esc(s.label)}">×</button>` : ''}</div>`).join('')}
     <button type="button" class="soft wide" data-a="addSlot">עוד טיול קבוע</button>${ok('שמירה')}`, v => { keepHours(v); toast('השעות נשמרו'); }],
+  profile: () => { const p = profile(); return [`<h2>הפרטים של ${esc(S.settings.dogName)}</h2>${field('מין', chips('sex', [['נקבה', 'נקבה'], ['זכר', 'זכר']], p.sex))}<label><span>משקל בק״ג</span><input type="number" name="weight" inputmode="decimal" step="0.1" min="0.5" max="120" value="${esc(p.weight)}"></label>${ok('שמירה')}${close()}`,
+    v => change('הפרטים נשמרו', () => setProfile({ sex: v.sex || p.sex, weight: v.weight, weightAt: v.weight === p.weight ? p.weightAt : v.weight && dayKey() }))]; },
+  vet: () => { const v = profile().vet; return [`<h2>פרטי הווטרינר</h2><label><span>שם הווטרינר או המרפאה</span><input type="text" name="name" value="${esc(v.name)}"></label><label><span>טלפון</span><input type="tel" name="phone" dir="ltr" value="${esc(v.phone)}"></label><label><span>כתובת (לא חובה)</span><input type="text" name="address" value="${esc(v.address)}"></label>${ok('שמירה')}${close()}`,
+    x => change('פרטי הווטרינר נשמרו', () => setProfile({ vet: { name: x.name.trim(), phone: x.phone.trim(), address: x.address.trim() } }))]; },
   member: () => [`<h2>מי מצטרף?</h2><label><span>שם</span><input type="text" name="name" required></label>${ok('הוספה')}${close()}`,
     v => { const n = v.name.trim(); if (n && !S.settings.members.includes(n)) change(`${n} במשפחה`, () => S.settings.members.push(n)); }]
 };
@@ -266,6 +286,7 @@ function reopen(arg, focus) { const d = $('#sheet'), y = d.scrollTop; open(sheet
 
 // ---------- פעולות ----------
 const logFeed = type => change(type === 'food' ? 'האוכל נרשם' : `${KINDS[type]}: נרשם`, () => put('feeds', { id: uid(), type, day: dayKey(), at: Date.now(), by: S.me, notes: '' }));
+const fresh = n => { const { me } = S, p = S.settings.profile; S = { ...n, me }; if (p) S.settings.profile = p; }; // הכרטיס של נסי לא נמחק
 const NEEDS_ME = ['start', 'past', 'feed', 'med', 'care'];
 const A = {
   go: d => { view = d.v; more = 7; render(); scrollTo(0, 0); },
@@ -280,11 +301,13 @@ const A = {
   feed: () => { const l = S.feeds.filter(f => (f.type || 'food') === 'food').sort((a, b) => b.at - a.at)[0]; l && Date.now() - l.at < FED_RECENTLY ? open('fed', { t: l.at, by: l.by }) : logFeed('food'); },
   med: d => { const m = S.meds.find(x => x.id === d.id); change(`${m.name}: נרשם`, () => put('medlog', { id: `${m.id}_${d.d}_${d.t}`, medId: m.id, name: m.name, day: d.d, time: d.t, by: S.me, at: Date.now() })); },
   tips: () => { allTips = !allTips; render(); },
-  hideTip: d => change('ההמלצה הוסתרה', () => { S.hiddenTips = [...(S.hiddenTips || []), d.id].slice(-60); }),
+  hideTip: d => change('הוסתר', () => { S.hiddenTips = [...(S.hiddenTips || []), d.id].slice(-60); }),
   other: () => open('other'),
   care: d => { $('#sheet').close(); logFeed(d.k); },
   edit: d => open('edit', { k: d.k, id: d.id }),
   del: d => { $('#sheet').close(); change('נמחק', () => drop(d.k, d.id)); },
+  profile: () => open('profile'),
+  vet: () => open('vet'),
   medEdit: d => open('med', { id: d.id }),
   addTime: () => $('#times').insertAdjacentHTML('beforeend', timeRow('20:00')),
   rmTime: (d, el) => { if ($('#times').children.length > 1) el.parentElement.remove(); },
@@ -299,8 +322,8 @@ const A = {
   rmSlot: d => { keepHours(vals()); S.settings.slots = S.settings.slots.filter(s => s.id !== d.id); save(); open('hours'); },
   addMember: () => open('member'),
   rmMember: d => { if (S.settings.members.length > 1) change(`${d.id} הוסר/ה. הרישומים נשארו`, () => { S.settings.members = S.settings.members.filter(m => m !== d.id); if (S.me === d.id) S.me = ''; }); },
-  clear: () => change('מתחילים ריק', () => { S = { ...base(), me: S.me }; }),
-  demo: () => change('נתוני הדוגמה חזרו', () => { S = { ...example(), me: S.me }; })
+  clear: () => change('מתחילים ריק', () => { fresh(base()); }),
+  demo: () => change('נתוני הדוגמה חזרו', () => { fresh(example()); })
 };
 const step = n => { const v = Math.min(300, Math.max(1, n > 0 ? Math.floor(+$('#durv').value / 5) * 5 + n : Math.ceil(+$('#durv').value / 5) * 5 + n)); $('#durv').value = v; $('#dur').textContent = `${v} דקות`; };
 document.addEventListener('click', e => {
