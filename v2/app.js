@@ -150,7 +150,7 @@ function journal() {
 const settings = () => `<div class="col page"><h1>הגדרות</h1>
   <h2>תרופות</h2>${S.meds.map(m => `<button class="row" data-a="medEdit" data-id="${esc(m.id)}"><span class="ic">${ICON.med}</span><span><b>${esc(m.name)}</b><span class="mute">${m.paused ? 'מושהית' : `${REPEAT[m.repeat] || REPEAT.daily}, ${m.times.join(', ')}`}</span></span></button>`).join('')}
   <button class="soft wide" style="margin-top:12px" data-a="medEdit">הוספת תרופה</button>
-  <h2>טיולים קבועים</h2><p class="mute" style="margin-bottom:10px">${S.settings.slots.map(s => `${esc(s.label)} ${s.time}`).join(' · ')}</p><button class="soft wide" data-a="rota">שעות ותורות</button>
+  <h2>טיולים קבועים</h2><p class="mute" style="margin-bottom:10px">${S.settings.slots.map(s => `${esc(s.label)} ${s.time}`).join(' · ')}</p><button class="soft wide" data-a="rota">מי יוצא ומתי</button><button class="soft wide" style="margin-top:8px" data-a="hours">שינוי שעות</button>
   <h2>המשפחה</h2>${S.settings.members.map(m => `<div class="row">${avatar(m)}<span><b>${esc(m)}</b></span><button class="x" data-a="rmMember" data-id="${esc(m)}" aria-label="הסרת ${esc(m)}">×</button></div>`).join('')}
   <button class="soft wide" style="margin-top:12px" data-a="addMember">הוספת בן או בת משפחה</button>
   <p class="demo">${S.example ? '' : '<button data-a="demo">להחזיר את נתוני הדוגמה</button>'}</p></div>`;
@@ -166,9 +166,9 @@ const vals = () => { const d = new FormData($('#form')); return { ...Object.from
 const SHEETS = {
   who: ({ then }) => [`<h2>מי רושם במכשיר הזה?</h2>${chips('me', S.settings.members.map(m => [m, m]), S.me, 'xl')}${ok('זה אני')}`,
     v => { if (!v.me) return; S.me = v.me; save(); if (then) A[then.a](then); }],
-  walk: ({ w, late }) => [`<h2>איך היה הטיול?</h2>${late ? '<p class="late">הטיול נשאר פתוח הרבה זמן. כדאי לבדוק את המשך.</p>' : ''}${peePoop(w)}${stepper(w.duration)}${ok('שמירה')}${close('עוד לא, חזרה')}`,
+  walk: ({ w, late }) => [`<h2>איך היה הטיול?</h2>${late ? '<p class="late">הטיול נשאר פתוח הרבה זמן. כדאי לבדוק את המשך.</p>' : ''}${peePoop(w)}${stepper(w.duration)}<label><span>הערות (לא חובה)</span><textarea name="notes" rows="2" placeholder="למשל: פגשה חברים, משכה ברצועה">${esc(w.notes)}</textarea></label>${ok('שמירה')}${close('עוד לא, חזרה')}`,
     v => { const duration = +v.duration, start = w.live ? w.start : Date.now() - duration * 6e4, { live, ...x } = w;
-      change('הטיול נרשם', () => put('walks', { ...x, start, day: dayKey(start), slot: w.live ? w.slot : guessSlot(start), end: start + duration * 6e4, duration, pee: v.did.includes('pee'), poop: v.did.includes('poop') })); }],
+      change('הטיול נרשם', () => put('walks', { ...x, notes: v.notes.trim(), start, day: dayKey(start), slot: w.live ? w.slot : guessSlot(start), end: start + duration * 6e4, duration, pee: v.did.includes('pee'), poop: v.did.includes('poop') })); }],
   fed: ({ t, by }) => [`<h2>רגע, נראה שכבר אכלה</h2><p>${esc(by)} רשם/ה אוכל ב-${hm(t)} (${ago(t)}).</p><button type="button" class="main big" style="margin:0" data-a="close">אז לא נותנים שוב</button><button class="soft wide" value="ok">לרשום ארוחה נוספת</button>`, () => logFeed('food')],
   turn: ({ day, slot }) => { const s = S.settings.slots.find(x => x.id === slot); return [`<h2>מי יוצא לטיול ${esc(s.label)}?</h2><p class="mute">רק ל${day === dayKey() ? 'היום' : 'מחר'}. התורות הקבועות לא משתנות.</p>${chips('m', S.settings.members.map(m => [m, m]), turnOf(day, slot), 'xl')}${ok('שמירה')}${close()}`,
     v => v.m && change(`${v.m} בטיול ${s.label}`, () => put('assign', { id: `${day}_${slot}`, member: v.m, by: S.me, at: Date.now() }))]; },
@@ -187,19 +187,23 @@ const SHEETS = {
     const kinds = ['daily', 'weekly', 'monthly', ...(['interval', 'once'].includes(m.repeat) ? [m.repeat] : [])];
     return [`<h2>${id ? 'עריכת תרופה' : 'תרופה חדשה'}</h2><label><span>שם</span><input type="text" name="name" value="${esc(m.name)}" required></label><label><span>כמה נותנים</span><input type="text" name="dose" value="${esc(m.dose)}" placeholder="למשל: כדור אחד עם האוכל"></label>
       ${field('כל כמה זמן?', chips('repeat', kinds.map(r => [r, REPEAT[r]]), m.repeat || 'daily'))}<fieldset><legend>באיזו שעה?</legend><div class="times" id="times">${m.times.map(timeRow).join('')}</div><button type="button" class="text" data-a="addTime">עוד שעה ביום</button></fieldset>
-      <label><span>החל מתאריך</span><input type="date" name="start" value="${m.start || dayKey()}" required></label>${ok('שמירה')}${id ? `<button type="button" class="wide del" data-a="del" data-k="meds" data-id="${esc(id)}">הפסקנו לתת</button>` : ''}${close()}`,
+      <label id="from" ${(m.repeat || 'daily') === 'daily' ? 'hidden' : ''}><span>החל מתאריך</span><input type="date" name="start" value="${m.start || dayKey()}" required></label>${ok('שמירה')}${id ? `<button type="button" class="wide del" data-a="del" data-k="meds" data-id="${esc(id)}">הפסקנו לתת</button>` : ''}${close()}`,
       v => v.name.trim() && change('התרופה נשמרה', () => put('meds', { ...m, id: id || uid(), name: v.name.trim(), dose: v.dose.trim(), repeat: v.repeat, start: v.start, paused: false, times: [...new Set(v.times.filter(Boolean))].sort() }))];
   },
-  rota: ({ wd }) => [`<h2>שעות ותורות</h2>${chips('wd', ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'].map((d, i) => [String(i), d]), String(wd), 'days')}<p class="mute">מי יוצא בכל יום ${WEEK[wd]}. נשמר לכל שבוע.</p>
-    ${S.settings.slots.map(s => `<div class="slot"><div><input type="text" name="l_${esc(s.id)}" value="${esc(s.label)}" aria-label="שם הטיול"><input type="time" name="t_${esc(s.id)}" value="${s.time}" aria-label="שעה" required>${S.settings.slots.length > 1 ? `<button type="button" class="x" data-a="rmSlot" data-id="${esc(s.id)}" aria-label="הסרת ${esc(s.label)}">×</button>` : ''}</div>${people(`m_${s.id}`, rota()[wd]?.[s.id])}</div>`).join('')}
-    <button type="button" class="soft wide" data-a="addSlot">עוד טיול קבוע</button>${ok('סיום')}`, v => { keepRota(v, wd); toast('נשמר'); }],
+  // בוחרים שם ולוחצים על הטיולים שלו. נשמר מיד, לכל שבוע.
+  rota: ({ who }) => [`<h2>מי יוצא ומתי</h2><p>בוחרים שם, ואז לוחצים על הטיולים שלו.</p>
+    <div class="chips">${S.settings.members.map(m => `<label><input type="radio" name="who" value="${esc(m)}" ${m === who ? 'checked' : ''}><span>${esc(m)}</span></label>`).join('')}</div>
+    <div class="scroll"><table><tr><td></td>${S.settings.slots.map(s => `<th><button type="button" data-a="paint" data-s="${esc(s.id)}" aria-label="${esc(who)}, ${esc(s.label)} בכל הימים">${esc(s.label)}<small>כל השבוע</small></button></th>`).join('')}</tr>
+    ${WEEK.map((d, i) => `<tr><th>${d}</th>${S.settings.slots.map(s => { const m = rota()[i]?.[s.id]; return `<td><button type="button" data-a="paint" data-s="${esc(s.id)}" data-d="${i}" aria-label="${d} ${esc(s.label)}: ${esc(m || 'לא נקבע')}">${m ? avatar(m) : '<span class="av none"></span>'}</button></td>`; }).join('')}</tr>`).join('')}</table></div>${ok('סיימתי')}`, () => toast('התורות נשמרו')],
+  hours: () => [`<h2>שעות הטיולים</h2>${S.settings.slots.map(s => `<div class="slot"><input type="text" name="l_${esc(s.id)}" value="${esc(s.label)}" aria-label="שם הטיול"><input type="time" name="t_${esc(s.id)}" value="${s.time}" aria-label="שעה" required>${S.settings.slots.length > 1 ? `<button type="button" class="x" data-a="rmSlot" data-id="${esc(s.id)}" aria-label="הסרת ${esc(s.label)}">×</button>` : ''}</div>`).join('')}
+    <button type="button" class="soft wide" data-a="addSlot">עוד טיול קבוע</button>${ok('שמירה')}`, v => { keepHours(v); toast('השעות נשמרו'); }],
   member: () => [`<h2>מי מצטרף?</h2><label><span>שם</span><input type="text" name="name" required></label>${ok('הוספה')}${close()}`,
     v => { const n = v.name.trim(); if (n && !S.settings.members.includes(n)) change(`${n} במשפחה`, () => S.settings.members.push(n)); }]
 };
 const timeRow = t => `<div><input type="time" name="times" value="${t}" required aria-label="שעה"><button type="button" class="x" data-a="rmTime" aria-label="הסרת השעה">×</button></div>`;
-function keepRota(v, wd) {
-  S.settings.slots = S.settings.slots.map(s => ({ ...s, label: v[`l_${s.id}`]?.trim() || s.label, time: v[`t_${s.id}`] || s.time })).sort((a, b) => a.time.localeCompare(b.time));
-  const r = rota()[wd] ||= {}; S.settings.slots.forEach(s => { if (v[`m_${s.id}`]) r[s.id] = v[`m_${s.id}`]; });
+const sortSlots = l => l.sort((a, b) => a.time.localeCompare(b.time));
+function keepHours(v) {
+  S.settings.slots = sortSlots(S.settings.slots.map(s => ({ ...s, label: v[`l_${s.id}`]?.trim() || s.label, time: v[`t_${s.id}`] || s.time })));
   save();
 }
 let sheet = null, onOk = null;
@@ -212,7 +216,11 @@ function open(name, arg = {}) {
 $('#sheet').addEventListener('close', () => { sheet = null; });
 $('#sheet').addEventListener('click', e => { if (e.target === $('#sheet')) $('#sheet').close(); });
 $('#form').addEventListener('submit', e => { e.preventDefault(); const v = vals(), fn = onOk; $('#sheet').close(); fn?.(v); });
-$('#form').addEventListener('change', e => { if (e.target.name === 'wd') { keepRota(vals(), sheet.arg.wd); open('rota', { wd: +e.target.value }); } });
+$('#form').addEventListener('change', e => {
+  if (e.target.name === 'who') reopen({ who: e.target.value }, `[name=who][value="${CSS.escape(e.target.value)}"]`);
+  if (e.target.name === 'repeat') $('#from').hidden = e.target.value === 'daily';
+});
+function reopen(arg, focus) { const d = $('#sheet'), y = d.scrollTop; open(sheet.name, arg); $(focus)?.focus({ preventScroll: true }); d.scrollTop = y; }
 
 // ---------- פעולות ----------
 const logFeed = type => change(type === 'food' ? 'האוכל נרשם' : `${KINDS[type]}: נרשם`, () => put('feeds', { id: uid(), type, day: dayKey(), at: Date.now(), by: S.me, notes: '' }));
@@ -236,9 +244,15 @@ const A = {
   medEdit: d => open('med', { id: d.id }),
   addTime: () => $('#times').insertAdjacentHTML('beforeend', timeRow('20:00')),
   rmTime: (d, el) => { if ($('#times').children.length > 1) el.parentElement.remove(); },
-  rota: () => open('rota', { wd: new Date().getDay() }),
-  addSlot: () => { const { wd } = sheet.arg; keepRota(vals(), wd); S.settings.slots.push({ id: uid(), label: 'טיול', time: '16:00' }); S.settings.slots.sort((a, b) => a.time.localeCompare(b.time)); save(); open('rota', { wd }); },
-  rmSlot: d => { const { wd } = sheet.arg; keepRota(vals(), wd); S.settings.slots = S.settings.slots.filter(s => s.id !== d.id); save(); open('rota', { wd }); },
+  rota: () => open('rota', { who: S.me || S.settings.members[0] }),
+  hours: () => open('hours'),
+  paint: d => {
+    const { who } = sheet.arg, days = d.d === undefined ? [0, 1, 2, 3, 4, 5, 6] : [+d.d], mine = days.every(i => rota()[i]?.[d.s] === who);
+    days.forEach(i => { (rota()[i] ||= {})[d.s] = mine ? '' : who; });
+    save(); reopen({ who }, `[data-s="${CSS.escape(d.s)}"]${d.d === undefined ? ':not([data-d])' : `[data-d="${d.d}"]`}`);
+  },
+  addSlot: () => { keepHours(vals()); S.settings.slots.push({ id: uid(), label: 'טיול', time: '16:00' }); sortSlots(S.settings.slots); save(); open('hours'); },
+  rmSlot: d => { keepHours(vals()); S.settings.slots = S.settings.slots.filter(s => s.id !== d.id); save(); open('hours'); },
   addMember: () => open('member'),
   rmMember: d => { if (S.settings.members.length > 1) change(`${d.id} הוסר/ה. הרישומים נשארו`, () => { S.settings.members = S.settings.members.filter(m => m !== d.id); if (S.me === d.id) S.me = ''; }); },
   clear: () => change('מתחילים ריק', () => { S = { ...base(), me: S.me }; }),
@@ -262,6 +276,7 @@ const boot = d => {
     open(d.sheet.name, d.sheet.arg);
     if ($('#times')) $('#times').innerHTML = d.v.times.map(timeRow).join('');
     for (const el of $('#form').elements) if (el.name && el.name !== 'times') el.type === 'checkbox' || el.type === 'radio' ? el.checked = [].concat(d.v[el.name] || []).includes(el.value) : el.value = d.v[el.name] ?? el.value;
+    if ($('#from')) $('#from').hidden = d.v.repeat === 'daily';
     if ($('#dur')) $('#dur').textContent = `${$('#durv').value} דקות`;
   } catch { $('#sheet').close(); }
 };

@@ -82,9 +82,11 @@ fieldset { border: 0; padding: 0; margin: 0 } legend, label > span:first-child {
 input[type=text], input[type=time], input[type=date], textarea { width: 100%; min-height: 52px; font-size: 18px; border: 2px solid var(--line); border-radius: 14px; background: var(--bg); padding: 9px 12px; -webkit-appearance: none; appearance: none; text-align: start }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 .times { display: grid; gap: 8px } .times div, .add { display: flex; gap: 8px }
-.slot { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px }
-.slot > div:first-child { display: flex; align-items: center; gap: 8px } .slot input[type=text] { flex: 1 } .slot input[type=time] { width: 136px; flex: none }
-.slot .chips label > span { padding-inline: 8px }
+.slot { display: flex; align-items: center; gap: 8px } .slot input[type=text] { flex: 1 } .slot input[type=time] { width: 152px; flex: none }
+.scroll { overflow-x: auto } table { width: 100%; border-collapse: collapse } th { font-weight: 500; font-size: 16px; text-align: start }
+td, tr:first-child th { text-align: center } tr + tr { border-top: 1px solid var(--line) } table button { width: 100%; padding: 4px 2px; display: grid; justify-items: center; align-content: center }
+tr:first-child button { background: var(--soft); color: var(--sky); font-weight: 700; font-size: 15px; border-radius: 12px } tr:first-child th { padding: 0 2px 8px } small { font-size: 13px; font-weight: 400 }
+.none { border: 2px dashed var(--mute) } [hidden] { display: none !important }
 .x { width: 48px; padding: 0; flex: none; color: var(--mute); font-size: 24px }
 .del { color: var(--earth); font-weight: 500 }
 
