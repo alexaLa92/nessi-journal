@@ -1,353 +1,674 @@
-// נסי, הגרסה הפשוטה. גרסת ניסיון: שומרת רק בדפדפן הזה, בלי שום חיבור ל-Firebase.
-// מבנה הנתונים זהה לגרסה החיה (walks, feeds, meds, medlog, assign, settings).
-{
-const KEY = 'nessi-simple-trial', HOUR = 36e5, FED_RECENTLY = 3 * HOUR;
+import { createStore, uid, cloudAvailable, getFamilyId, setFamilyId, newFamilyCode } from './store.js';
+
+// ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const pad = n => String(n).padStart(2, '0');
-const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const at = (day, time) => new Date(`${day}T${time}`).getTime();
-const shift = (day, n) => { const d = new Date(`${day}T12:00`); d.setDate(d.getDate() + n); return dayKey(d); };
-const weekday = day => new Date(`${day}T12:00`).getDay();
-const daysBetween = (a, b) => Math.round((at(b, '12:00') - at(a, '12:00')) / 864e5);
-const WEEK = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
-const REPEAT = { daily: 'כל יום', weekly: 'כל שבוע', monthly: 'כל חודש', interval: 'כל כמה ימים', once: 'פעם אחת' };
-const KINDS = { food: 'אוכל', bath: 'מקלחת', brush: 'סירוק', teeth: 'צחצוח שיניים' };
-const count = (n, one, two, many) => n === 1 ? one : n === 2 ? two : `${n} ${many}`;
-const ago = t => {
-  const m = Math.max(0, Math.round((Date.now() - t) / 6e4));
-  if (m < 2) return 'עכשיו';
-  if (m < 60) return `לפני ${m} דקות`;
-  const h = Math.round(m / 60);
-  return 'לפני ' + (h < 24 ? count(h, 'שעה', 'שעתיים', 'שעות') : count(Math.round(h / 24), 'יום', 'יומיים', 'ימים'));
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const atTime = (date, t) => { const [h, m] = t.split(':').map(Number); const d = new Date(date); d.setHours(h, m, 0, 0); return d; };
+const dayDate = k => new Date(k + 'T12:00');
+const daysBetween = (a, b) => Math.round((dayDate(b) - dayDate(a)) / 864e5);
+const WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const fmtDay = k => {
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (k === dayKey()) return 'היום';
+  if (k === dayKey(y)) return 'אתמול';
+  const d = dayDate(k);
+  return `יום ${WEEKDAYS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
 };
-const dayName = d => d === dayKey() ? 'היום' : d === shift(dayKey(), -1) ? 'אתמול' : `יום ${WEEK[weekday(d)]}, ${+d.slice(8)}.${+d.slice(5, 7)}`;
+const ago = ts => {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'עכשיו';
+  if (m < 60) return `לפני ${m} דק׳`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `לפני ${h} ש׳`;
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'אתמול' : `לפני ${d} ימים`;
+};
+const mins = (a, b) => Math.max(1, Math.round((b - a) / 60000));
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600); return h ? `${h}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
+const me = () => localStorage.getItem('dog-me') || '';
+const confirmInline = msg => window.confirm(msg);
 
-const ICON = Object.fromEntries(Object.entries({
-  walk: '<circle cx="6" cy="11" r="2"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="19" cy="11" r="2"/><path d="M12.5 11.5c-2.5 0-5 3-5 5.5 0 3 3 2.5 5 2.5s5 .5 5-2.5c0-2.5-2.5-5.5-5-5.5z"/>',
-  food: '<path d="M3 12h18l-2 7H5z"/><path d="M7 12c0-3 2-4 3-3 1-3 5-2 5 0 2-1 3 1 3 3"/>',
-  med: '<rect x="2.5" y="8" width="19" height="8" rx="4" transform="rotate(-45 12 12)"/><path d="m9 9 6 6"/>',
-  bath: '<path d="M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5zM6 12V6a2 2 0 0 1 4 0"/>',
-  brush: '<path d="M3 8h18v4H3zM6 12v6M10 12v6M14 12v6M18 12v6"/>',
-  teeth: '<path d="M12 6c-2-2-7-2-7 3 0 4 2 5 2 9 0 3 3 2 3-1 0-2 1-3 2-3s2 1 2 3c0 3 3 4 3 1 0-4 2-5 2-9 0-5-5-5-7-3z"/>',
-  home: '<path d="m3 11 9-8 9 8M6 9v11h12V9"/>', log: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  set: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>',
-  phone: '<path d="M5 3h4l2 5-3 2c1 3 3 5 6 6l2-3 5 2v4c0 1-1 2-2 2C11 21 3 13 3 5c0-1 1-2 2-2z"/>',
-  ok: '<path d="m5 12 5 5 9-10"/>'
-}).map(([k, p]) => [k, `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`]));
-
-// ---------- נתונים ----------
-const base = () => ({ me: '', example: false, walks: [], feeds: [], meds: [], medlog: [], assign: [],
-  settings: { dogName: 'נסי', members: ['הילה', 'גילי', 'בראל', 'אמבר'], rotas: { nessi: {} },
-    slots: [['morning', 'בוקר', '07:00'], ['noon', 'צהריים', '13:00'], ['evening', 'ערב', '19:00'], ['night', 'לילה', '22:30']].map(([id, label, time]) => ({ id, label, time })) } });
-function example() {
-  const s = base(), now = Date.now(), M = s.settings.members, today = dayKey();
-  s.example = true;
-  for (let w = 0; w < 7; w++) s.settings.rotas.nessi[w] = Object.fromEntries(s.settings.slots.map((x, i) => [x.id, M[(w + i) % 4]]));
-  for (let d = 6; d >= 0; d--) {
-    const day = shift(today, -d);
-    s.settings.slots.forEach((x, i) => {
-      const start = at(day, x.time) + ((d * 7 + i * 5) % 14) * 6e4, duration = [20, 15, 35, 10][i];
-      if (start + duration * 6e4 < now) s.walks.push({ id: `w${d}${i}`, day, slot: x.id, start, end: start + duration * 6e4, duration, by: M[(weekday(day) + i) % 4], pee: true, poop: i % 2 === 0, notes: '' });
-    });
-    [['07:40', 1], ['18:10', 0]].forEach(([t, m], i) => { if (at(day, t) < now) s.feeds.push({ id: `f${d}${i}`, type: 'food', day, at: at(day, t), by: M[m], notes: '' }); });
-  }
-  const b = shift(today, -3); s.feeds.push({ id: 'b1', type: 'bath', day: b, at: at(b, '16:00'), by: M[2], notes: '' });
-  const lw = s.walks.at(-1); if (lw) lw.pee = lw.poop = false; // כדי שיראו "שימו לב" בדוגמה
-  s.meds.push({ id: 'm1', name: 'תרופה לדוגמה', dose: 'כדור אחד עם האוכל', repeat: 'daily', times: ['20:00'], start: shift(today, -6) });
-  return s;
-}
-let S;
-try { S = JSON.parse(localStorage.getItem(KEY)); } catch { }
-S = S ? { ...base(), ...S } : example();
-// נתונים שנשמרו בניסיון לפני תיקון השמות: הכלבה נסי, ובת/בן המשפחה אמבר (לא ענבר), בכל הרישומים
-if (S.settings.dogName === 'אמבר') S.settings.dogName = 'נסי';
-S = JSON.parse(JSON.stringify(S).replaceAll('"ענבר"', '"אמבר"'));
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } render(); };
-// כל שינוי עובר כאן, ולכן כל שינוי ניתן לביטול
-function change(msg, fn) {
-  const before = JSON.stringify(S); fn(); save();
-  if (msg) toast(msg, () => { S = JSON.parse(before); save(); });
-}
-const put = (col, x) => { S[col] = [...S[col].filter(y => y.id !== x.id), x]; };
-const drop = (col, id) => { S[col] = S[col].filter(x => x.id !== id); };
-
-const rota = () => S.settings.rotas.nessi ||= {};
-const turnOf = (day, slot) => (S.assign.find(a => a.id === `${day}_${slot}`) || {}).member || rota()[weekday(day)]?.[slot] || '';
-const active = () => S.walks.find(w => !w.end);
-const slotDone = (day, slot) => S.walks.some(w => w.day === day && w.slot === slot);
-function nextSlot() {
-  for (const day of [dayKey(), shift(dayKey(), 1)]) for (const s of S.settings.slots)
-    if (!slotDone(day, s.id) && at(day, s.time) > Date.now() - 3 * HOUR) return { ...s, day, late: at(day, s.time) < Date.now() - HOUR / 2 };
-}
-function guessSlot(t) {
-  const day = dayKey(t);
-  return S.settings.slots.map(s => [Math.abs(at(day, s.time) - t), s.id]).filter(([d, id]) => d < 2.5 * HOUR && !slotDone(day, id)).sort((a, b) => a[0] - b[0])[0]?.[1] || '';
-}
-function medDue(m, day) {
-  if (m.paused || day < m.start || (m.end && day > m.end)) return false;
-  const n = daysBetween(m.start, day), d = new Date(`${day}T12:00`);
-  return { weekly: n % 7 === 0, interval: n % (+m.every || 1) === 0, once: n === 0,
-    monthly: d.getDate() === Math.min(+m.start.slice(8), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) }[m.repeat] ?? true;
-}
-const medsOn = day => S.meds.filter(m => medDue(m, day)).flatMap(m => m.times.map(time => ({ m, time, day, log: S.medlog.find(l => l.medId === m.id && l.day === day && l.time === time) }))).sort((a, b) => a.time.localeCompare(b.time));
-// אחרי חצות עדיין מוצגת תרופה מאתמול שלא נרשמה ב-6 השעות האחרונות
-const medsToday = () => [...medsOn(shift(dayKey(), -1)).filter(x => !x.log && Date.now() - at(x.day, x.time) < 6 * HOUR), ...medsOn(dayKey())];
-const isFood = f => (f.type || 'food') === 'food';
-
-// ---------- שימו לב ----------
-// הכללים קבועים בכוונה, בלי מסך הגדרות. מבוססים על מה שנרשם, ולכן הניסוח הוא "לא נרשם".
-const RULES = { walk: 8, medLate: .5, medAsk: 6, longPee: 24, poop: 12, longPoop: 48, longFood: 24, quietFrom: 23, quietTo: 7 };
-function tips() {
-  if (active()) return [];
-  const now = Date.now(), h = new Date().getHours(), quiet = h >= RULES.quietFrom || h < RULES.quietTo, out = [], since = t => (now - t) / HOUR;
-  const add = (rank, key, title, text) => out.push({ rank, key, title, text });
-  const walks = S.walks.filter(w => w.end).sort((a, b) => a.end - b.end), last = walks.at(-1);
-  if (last) {
-    // כמה זמן עבר מהפעם האחרונה שנרשם, ורק אם מאז היה טיול בלי
-    const gap = k => last[k] ? 0 : since((walks.findLast(w => w[k]) || walks[0]).end), pee = gap('pee'), poop = gap('poop');
-    if (pee >= RULES.longPee) add(0, `longpee_${last.id}`, 'לא נרשם פיפי כבר יממה', 'כדאי לבדוק אם עשתה ולא סימנו.');
-    else if (!last.pee) add(2, `pee_${last.id}`, 'לא נרשם פיפי בטיול האחרון', 'כדאי לצאת שוב בקרוב.');
-    if (poop >= RULES.longPoop) add(0, `longpoop_${last.id}`, 'לא נרשם קקי כבר יומיים', 'כדאי לבדוק אם עשתה ולא סימנו.');
-    else if (poop >= RULES.poop) add(5, `poop_${last.id}`, 'לא נרשם קקי בטיול האחרון', 'בטיול הבא כדאי לתת לה קצת יותר זמן.');
-    if (!quiet && since(last.end) >= RULES.walk) add(3, `walk_${last.id}`, `עברו ${Math.floor(since(last.end))} שעות מהטיול האחרון`, 'כדאי לצאת בהקדם, גם לסיבוב קצר.');
-  }
-  for (const { m, time, day, log } of medsToday()) {
-    const late = since(at(day, time)); if (log || late < RULES.medLate) continue;
-    const next = m.times.filter(t => t > time).map(t => at(day, t))[0], ask = late >= RULES.medAsk || (next && next - now < now - at(day, time));
-    add(1, `med_${m.id}_${day}_${time}`, `${m.name}: עוד לא נרשם שניתנה`, ask ? 'עבר הרבה זמן. כדאי לבדוק בהוראות אם לתת עכשיו או לדלג. לא נותנים מנה כפולה.' : `הייתה צריכה להינתן ב-${time}. כדאי לתת עכשיו, אם ההוראות של התרופה מאפשרות.`);
-  }
-  // משווים למספר הארוחות הרגיל עד השעה הזאת בשבוע האחרון
-  const food = S.feeds.filter(isFood).sort((a, b) => a.at - b.at), lastFood = food.at(-1);
-  if (lastFood && since(lastFood.at) >= RULES.longFood) add(0, `longfood_${lastFood.id}`, 'לא נרשם אוכל כבר יממה', 'כדאי לבדוק אם אכלה ולא רשמו.');
-  else if (!quiet) {
-    const until = hm(now - HOUR), days = [1, 2, 3, 4, 5, 6, 7].map(n => food.filter(f => f.day === shift(dayKey(), -n))).filter(d => d.length).map(d => d.filter(f => hm(f.at) <= until).length).sort((a, b) => a - b);
-    const usual = days.length >= 3 ? days[Math.floor((days.length - 1) / 2)] : h >= 10 ? 1 : 0, n = food.filter(f => f.day === dayKey()).length;
-    if ((lastFood || walks.length) && n < usual && !(lastFood && since(lastFood.at) < 3)) add(4, `food_${dayKey()}_${n}`, n ? 'הארוחה הבאה עוד לא נרשמה' : 'היום עוד לא נרשם אוכל', n || days.length >= 3 ? 'בדרך כלל בשעה הזאת היא כבר אכלה.' : 'כדאי לבדוק אם מישהו כבר נתן.');
-  }
-  const hidden = S.hiddenTips || [];
-  return out.filter(t => !hidden.includes(t.key)).sort((a, b) => a.rank - b.rank);
-}
-const tipBox = list => !list.length ? '' : `<section class="tips"><h2>שימו לב</h2>${(allTips ? list : list.slice(0, 1)).map(t => `<div class="${t.rank ? '' : 'strong'}"><span><b>${esc(t.title)}</b>${esc(t.text)}</span><button class="x" data-a="hideTip" data-id="${esc(t.key)}" aria-label="הסתרה">×</button></div>`).join('')}${list.length > 1 ? `<button class="text wide" data-a="tips">${allTips ? 'להציג פחות' : list.length === 2 ? 'ועוד דבר אחד' : `ועוד ${list.length - 1} דברים`}</button>` : ''}</section>`;
-
-// ---------- רכיבים ----------
-const avatar = n => { const p = S.settings.memberPhotos?.[n], i = S.settings.members.indexOf(n); return p ? `<img class="av" src="${esc(p)}" alt="">` : `<span class="av m${i < 0 ? 'x' : i % 4}" aria-hidden="true">${esc(n ? n[0] : '?')}</span>`; };
-const chips = (name, list, sel, cls = '', type = 'radio') => `<div class="chips ${cls}">${list.map(([v, t]) => `<label><input type="${type}" name="${name}" value="${esc(v)}" ${[].concat(sel).includes(v) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>`;
-const people = (name, sel) => chips(name, S.settings.members.map(m => [m, m]), sel);
-const field = (label, html) => `<fieldset><legend>${label}</legend>${html}</fieldset>`;
-const peePoop = w => field('מה היה?', chips('did', [['pee', 'פיפי'], ['poop', 'קקי']], [w.pee && 'pee', w.poop && 'poop'], 'xl', 'checkbox'));
-const stepper = n => field('כמה זמן?', `<div class="step"><button type="button" data-step="5" aria-label="עוד 5 דקות">+</button><output id="dur">${n} דקות</output><button type="button" data-step="-5" aria-label="פחות 5 דקות">−</button><input type="hidden" name="duration" id="durv" value="${n}"></div>`);
-const ok = t => `<button class="main big" style="margin:0" value="ok">${t}</button>`;
-const close = (t = 'סגירה') => `<button type="button" class="wide text" data-a="close">${t}</button>`;
-
-function toast(msg, undo) {
+function toast(msg, action, fn) {
   const t = $('#toast');
-  t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">ביטול</button>' : ''}`;
-  if (undo) t.querySelector('button').onclick = () => { undo(); t.classList.remove('on'); };
-  t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 7000);
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`;
+  if (action) t.querySelector('button').onclick = () => { t.classList.remove('show'); fn(); };
+  t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2500);
 }
 
-// ---------- מסכים ----------
-let view = 'today', more = 7, allTips = false;
-const walkText = w => [w.by, `${w.duration} דקות`, [w.pee && 'פיפי', w.poop && 'קקי'].filter(Boolean).join(' ו')].filter(Boolean).join(' · ');
+let store, S, tab = sessionStorage.getItem('dog-tab') || 'today', setPage = '', walkOpen = false;
 
-function today() {
-  const aw = active(), last = S.walks.filter(w => w.end).sort((a, b) => b.end - a.end)[0], nx = nextSlot(), who = nx && turnOf(nx.day, nx.id);
-  const meals = S.feeds.filter(f => (f.type || 'food') === 'food' && f.day === dayKey()).sort((a, b) => a.at - b.at), name = esc(S.settings.dogName);
-  const title = aw ? `${name} בטיול` : last ? `${name} חזרה ${ago(last.end)}` : `${name} מחכה לטיול`;
-  const sub = aw ? `עם ${esc(aw.by)}, מאז ${hm(aw.start)}` : last ? esc(walkText(last)) : 'עוד לא נרשמו טיולים';
-  return `<header class="hero"><div class="col">
-    <div class="bar"><button class="me" data-a="who">${S.me ? avatar(S.me) + esc(S.me) : 'מי את/ה?'}</button><div><button data-a="go" data-v="settings" aria-label="הגדרות">${ICON.set}</button></div></div>
-    <h1>${title}</h1><p>${sub}</p></div></header>
-  <div class="col">${tipBox(tips())}
-    <section class="act">
-      ${aw ? `<button class="main big" style="margin:0" data-a="finish">חזרנו מהטיול</button><button class="wide text" data-a="cancelWalk">לא יצאנו, לבטל</button>`
-      : `${nx ? `<div class="head"><span class="ic">${ICON.walk}</span><div><h2>טיול ${esc(nx.label)}${nx.day !== dayKey() ? ' מחר' : ''}, ${nx.time}</h2>${nx.late ? '<p class="late">עוד לא נרשם שיצאו</p>' : ''}</div></div>
-        <div class="turn">${avatar(who)}<span>${who ? (who === S.me ? 'התור שלך' : `התור של ${esc(who)}`) : 'עוד לא נקבע מי יוצא'}</span><button class="text" data-a="turn">${who ? 'החלפה' : 'לקבוע'}</button></div>` : ''}
-        <button class="main big" data-a="start">יוצאים לטיול</button><button class="wide text" data-a="past">כבר חזרנו, רק לרשום</button>`}
-    </section>
-    <section class="act head"><span class="ic">${ICON.food}</span><div><h2>אוכל</h2><p class="mute">${meals.length ? 'היום: ' + meals.map(f => `${hm(f.at)} ${esc(f.by)}`).join(', ') : 'היום עוד לא אכלה'}</p></div><button class="main" data-a="feed">האכלתי</button></section>
-    ${medsToday().map(({ m, time, day, log }) => `<section class="act head"><span class="ic">${ICON.med}</span><div><h2>${esc(m.name)}</h2><p class="${!log && at(day, time) < Date.now() - 6e4 ? 'late' : 'mute'}">${log ? `${esc(log.by)}, ${hm(log.at)}` : `${time}${m.dose ? ' · ' + esc(m.dose) : ''}`}</p></div>${log ? `<span class="done">${ICON.ok}ניתנה</span>` : `<button class="main" data-a="med" data-id="${esc(m.id)}" data-t="${time}" data-d="${day}">נתתי</button>`}</section>`).join('')}
-    <section class="act head"><span class="ic">${ICON.brush}</span><div><h2>טיפוח</h2><p class="mute">מקלחת, סירוק, שיניים</p></div><button class="main" data-a="other">+ הוספה</button></section>
-    <p class="demo">גרסת ניסיון, נשמרת רק במכשיר הזה. ${S.example ? 'הרישומים הם דוגמה. <button data-a="clear">להתחיל ריק</button>' : ''}</p>
-  </div>`;
+// ---------- dogs & people ----------
+function dogs() {
+  const d = S.settings.dogs;
+  return d && d.length ? d : [{ id: 'nessi', name: S.settings.dogName || 'נסי', photo: '' }];
+}
+const firstDogId = () => dogs()[0].id;
+const dog = () => dogs().find(d => d.id === localStorage.getItem('dog-current')) || dogs()[0];
+const dogOf = x => x.dogId || firstDogId();
+const mine = list => list.filter(x => dogOf(x) === dog().id);
+const dogPic = (d = dog()) => d.photo || 'img/nessi.svg';
+const memberPhoto = m => S.settings.memberPhotos?.[m] || '';
+const avatar = (m, cls = '') => {
+  const p = memberPhoto(m);
+  return p ? `<img src="${p}" alt="" class="mav ${cls}">` : `<span class="mav initial ${cls}">${esc((m || '?').slice(0, 1))}</span>`;
+};
+
+const EVENT_TYPES = {
+  food: { icon: '🍖', label: 'האכלה', done: 'נרשמה האכלה' },
+  teeth: { icon: '🪥', label: 'צחצוח שיניים', done: 'צחצוח שיניים נרשם' },
+  bath: { icon: '🛁', label: 'מקלחת', done: 'מקלחת נרשמה' },
+  brush: { icon: '🪮', label: 'סירוק פרווה', done: 'סירוק נרשם' }
+};
+const evType = e => e.type || 'food';
+
+// ---------- domain ----------
+const activeWalk = () => mine(S.walks).find(w => !w.end);
+const assignId = (k, slot) => dog().id === firstDogId() ? `${k}_${slot}` : `${dog().id}~${k}_${slot}`;
+function assigneeFor(k, slotId) {
+  const a = S.assign.find(x => x.id === assignId(k, slotId));
+  if (a && a.member) return a.member;
+  const wd = dayDate(k).getDay();
+  const rota = S.settings.rotas?.[dog().id] || (dog().id === firstDogId() ? S.settings.rota : null);
+  return rota?.[wd]?.[slotId] || '';
+}
+const slotWalk = (k, slotId) => mine(S.walks).find(w => w.day === k && w.slot === slotId);
+function guessSlot(d = new Date()) {
+  const t = d.getHours() * 60 + d.getMinutes();
+  let best = '', bestDiff = 121;
+  for (const s of S.settings.slots) {
+    const [h, m] = s.time.split(':').map(Number);
+    const diff = Math.abs(h * 60 + m - t);
+    if (diff < bestDiff && !slotWalk(dayKey(d), s.id)) { best = s.id; bestDiff = diff; }
+  }
+  return best;
+}
+function medDueOn(m, k) {
+  if (m.paused) return false;
+  const start = m.start || k;
+  if (k < start || (m.end && k > m.end)) return false;
+  const r = m.repeat || 'daily', n = Math.max(1, +m.every || 1);
+  if (r === 'daily') return true;
+  if (r === 'interval') return daysBetween(start, k) % n === 0;
+  if (r === 'weekly') return daysBetween(start, k) % 7 === 0;
+  if (r === 'monthly') {
+    const sd = dayDate(start).getDate(), d = dayDate(k), last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    return d.getDate() === Math.min(sd, last);
+  }
+  if (r === 'once') return k === start;
+  return true;
+}
+const repeatText = m => ({ daily: 'כל יום', weekly: 'כל שבוע', monthly: 'כל חודש', once: 'פעם אחת', interval: `כל ${m.every || 1} ימים` }[m.repeat || 'daily']);
+function nextDue(m) {
+  for (let i = 0; i < 400; i++) { const d = new Date(); d.setDate(d.getDate() + i); const k = dayKey(d); if (medDueOn(m, k)) return k; }
+  return '';
+}
+function medsDue(k) {
+  const out = [];
+  for (const m of mine(S.meds)) {
+    if (!medDueOn(m, k)) continue;
+    for (const t of m.times || []) out.push({ med: m, time: t, log: S.medlog.find(l => l.medId === m.id && l.day === k && l.time === t) });
+  }
+  return out.sort((a, b) => a.time.localeCompare(b.time));
+}
+const lastEvent = type => mine(S.feeds).filter(e => evType(e) === type).sort((a, b) => b.at - a.at)[0];
+const memberOptions = (sel, empty = '— לא נקבע —') =>
+  `<option value="">${empty}</option>` + S.settings.members.map(m => `<option ${m === sel ? 'selected' : ''}>${esc(m)}</option>`).join('');
+const whoChips = (by, name = 'by') => `<div class="who">${S.settings.members.map(m => `<label class="chipradio"><input type="radio" name="${name}" value="${esc(m)}" ${m === by ? 'checked' : ''}><span>${avatar(m, 'tiny')}${esc(m)}</span></label>`).join('')}</div>`;
+
+// ---------- actions ----------
+const actions = {
+  startWalk(slot) {
+    if (activeWalk()) { walkOpen = true; return renderWalk(); }
+    const now = new Date();
+    store.add('walks', { id: uid(), dogId: dog().id, day: dayKey(now), start: now.getTime(), end: null, by: me(), slot: slot ?? guessSlot(now), notes: '', pee: false, poop: false });
+    walkOpen = true; renderWalk();
+  },
+  openWalk() { walkOpen = true; renderWalk(); },
+  closeWalk() { walkOpen = false; renderWalk(); render(); },
+  toggle(kind) {
+    const w = activeWalk(); if (!w) return;
+    const on = !w[kind];
+    store.update('walks', w.id, { [kind]: on, [kind + 'At']: on ? Date.now() : null });
+    if (navigator.vibrate) navigator.vibrate(30);
+  },
+  cancelWalk() {
+    const w = activeWalk();
+    if (w && confirmInline('לבטל את הטיול בלי לשמור?')) { store.remove('walks', w.id); walkOpen = false; renderWalk(); }
+  },
+  endWalk() {
+    const w = activeWalk(); if (!w) return;
+    const end = Date.now(), done = { ...w, end, duration: mins(w.start, end), by: w.by || me() };
+    store.update('walks', w.id, { end, duration: done.duration, by: done.by });
+    walkOpen = false; renderWalk();
+    finishWalk(done);
+  },
+  logEvent(type) {
+    const now = new Date(), e = { id: uid(), dogId: dog().id, type, day: dayKey(now), at: now.getTime(), by: me(), notes: '' };
+    store.add('feeds', e);
+    if (type === 'food') return editEvent(e, true);
+    toast(`${EVENT_TYPES[type].icon} ${EVENT_TYPES[type].done}`, 'ביטול', () => store.remove('feeds', e.id));
+  },
+  assign(k, slot, member) {
+    store.add('assign', { id: assignId(k, slot), member, by: me(), at: Date.now() });
+    toast(member ? `${member} אחראי/ת על הטיול` : 'האחריות בוטלה');
+  },
+  giveMed(medId, time) {
+    store.add('medlog', { id: `${medId}_${dayKey()}_${time}`, medId, day: dayKey(), time, by: me(), at: Date.now() });
+    toast('💊 נרשם שהתרופה ניתנה');
+  },
+  undoMed(id) { store.remove('medlog', id); },
+};
+
+// ---------- dialogs ----------
+function openDialog(html, onSubmit, { okText = 'שמירה', cancelText = 'ביטול' } = {}) {
+  const dlg = $('#dlg'), f = $('#dlgForm');
+  f.innerHTML = html + `<div class="row end"><button value="cancel" formnovalidate class="ghost">${cancelText}</button><button value="ok" class="primary">${okText}</button></div>`;
+  f.onsubmit = e => {
+    if (e.submitter?.value !== 'ok') return;
+    const data = Object.fromEntries(new FormData(f));
+    f.querySelectorAll('input[type=checkbox]').forEach(c => data[c.name] = c.checked);
+    onSubmit(data);
+  };
+  dlg.showModal();
+  // אייפון ממקד אוטומטית את השדה הראשון ופותח את בורר השעה; ממקדים את הכותרת במקום
+  const h = f.querySelector('h2');
+  if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } else document.activeElement?.blur();
+  return f;
 }
 
-function journal() {
-  const since = Date.now() - 7 * 864e5, week = S.walks.filter(w => w.end && w.start > since);
+const slotChips = sel => `<div class="who">${[...S.settings.slots, { id: '', label: 'אחר' }].map(s => `<label class="chipradio"><input type="radio" name="slot" value="${s.id}" ${s.id === (sel || '') ? 'checked' : ''}><span>${esc(s.label)}</span></label>`).join('')}</div>`;
+const peePoop = w => `<div class="toggles">
+  <label class="toggle"><input type="checkbox" name="pee" ${w.pee ? 'checked' : ''}><span>💧 פיפי</span></label>
+  <label class="toggle"><input type="checkbox" name="poop" ${w.poop ? 'checked' : ''}><span>💩 קקי</span></label></div>`;
+
+// סיום טיול: הערות (כל השאר כבר מולא)
+function finishWalk(w) {
+  const f = openDialog(`
+    <div class="finish-head"><img src="${dogPic()}" alt="" class="avatar big"><div><h2>איך היה הטיול?</h2>
+      <div class="muted">${hm(new Date(w.start))} · ${w.duration} דק׳ ${w.pee ? '· 💧' : ''}${w.poop ? ' 💩' : ''}</div></div></div>
+    <label>הערות<textarea name="notes" rows="3" placeholder="פגשה את רקסי, משכה ברצועה..." >${esc(w.notes)}</textarea></label>
+    <details class="more"><summary>עריכת פרטים</summary>
+      ${peePoop(w)}
+      <label>משך (דקות)<input type="number" name="duration" min="1" max="600" value="${w.duration}" inputmode="numeric"></label>
+      <div class="lbl">סוג טיול</div>${slotChips(w.slot)}
+      <div class="lbl">מי הוציא/ה</div>${whoChips(w.by)}
+    </details>`,
+    d => {
+      store.update('walks', w.id, { notes: d.notes.trim(), pee: d.pee, poop: d.poop, duration: +d.duration || w.duration, end: w.start + (+d.duration || w.duration) * 60000, slot: d.slot ?? w.slot, by: d.by || w.by });
+      toast('הטיול נשמר 🐾');
+    }, { cancelText: 'דילוג' });
+  setTimeout(() => f.querySelector('textarea')?.focus(), 50);
+}
+
+// טיול ידני / עריכה
+function editWalk(w) {
+  const isNew = !S.walks.some(x => x.id === w.id);
+  const start = new Date(w.start || Date.now());
+  const f = openDialog(`
+    <h2>${isNew ? 'הוספת טיול' : `טיול · ${fmtDay(w.day)}`}</h2>
+    ${peePoop(w)}
+    <div class="row">
+      <label>שעת יציאה<input type="time" name="time" value="${hm(start)}" required></label>
+      <label>משך (דקות)<input type="number" name="duration" min="1" max="600" value="${w.duration || 20}" inputmode="numeric" required></label>
+    </div>
+    <label>הערות<textarea name="notes" rows="2">${esc(w.notes)}</textarea></label>
+    <div class="lbl">סוג טיול</div>${slotChips(w.slot)}
+    <div class="lbl">מי הוציא/ה</div>${whoChips(w.by || me())}
+    <label>תאריך<input type="date" name="day" value="${w.day || dayKey(start)}" required></label>
+    ${isNew ? '' : `<button type="button" class="danger small" id="del">מחיקת הטיול</button>`}`,
+    d => {
+      const st = atTime(dayDate(d.day), d.time).getTime();
+      store.add('walks', { ...w, dogId: dogOf(w), day: d.day, slot: d.slot || '', start: st, end: st + d.duration * 60000, duration: +d.duration, by: d.by || me(), notes: d.notes.trim(), pee: d.pee, poop: d.poop });
+    });
+  f.querySelector('#del')?.addEventListener('click', () => { if (confirmInline('למחוק את הטיול?')) { store.remove('walks', w.id); $('#dlg').close(); } });
+}
+
+// האכלה / היגיינה: שעה (ניתנת לשינוי) והערות
+function editEvent(e, justLogged = false) {
+  const T = EVENT_TYPES[evType(e)];
+  const f = openDialog(`
+    <h2>${T.icon} ${justLogged ? T.done : T.label}</h2>
+    <div class="row">
+      <label>שעה<input type="time" name="time" value="${hm(new Date(e.at))}" required></label>
+      <label>תאריך<input type="date" name="day" value="${e.day}" required></label>
+    </div>
+    <label>הערות<textarea name="notes" rows="2" placeholder="${evType(e) === 'food' ? 'כמה אכלה, איזה אוכל...' : ''}">${esc(e.notes)}</textarea></label>
+    <div class="lbl">מי</div>${whoChips(e.by || me())}
+    <button type="button" class="danger small" id="del">מחיקה</button>`,
+    d => store.add('feeds', { ...e, day: d.day, at: atTime(dayDate(d.day), d.time).getTime(), notes: d.notes.trim(), by: d.by || e.by }),
+    { cancelText: justLogged ? 'סגירה' : 'ביטול' });
+  f.querySelector('#del').addEventListener('click', () => { store.remove('feeds', e.id); $('#dlg').close(); toast('נמחק'); });
+}
+
+function editMed(m = { id: uid(), times: ['08:00'], repeat: 'daily' }) {
+  const isNew = !S.meds.some(x => x.id === m.id);
+  const r = m.repeat || 'daily';
+  const f = openDialog(`
+    <h2>${isNew ? 'תרופה חדשה' : 'עריכת תרופה'}</h2>
+    <label>שם התרופה<input name="name" value="${esc(m.name)}" required placeholder="למשל: נקסגארד"></label>
+    <label>מינון<input name="dose" value="${esc(m.dose)}" placeholder="למשל: חצי כדור עם האוכל"></label>
+    <label>באיזו תדירות
+      <select name="repeat">
+        ${[['daily', 'כל יום'], ['interval', 'כל כמה ימים'], ['weekly', 'כל שבוע'], ['monthly', 'כל חודש'], ['once', 'פעם אחת']].map(([v, t]) => `<option value="${v}" ${v === r ? 'selected' : ''}>${t}</option>`).join('')}
+      </select></label>
+    <label class="every" ${r === 'interval' ? '' : 'hidden'}>כל כמה ימים<input type="number" name="every" min="2" max="365" value="${m.every || 2}" inputmode="numeric"></label>
+    <label>שעות (מופרדות בפסיק)<input name="times" value="${esc((m.times || []).join(', '))}" placeholder="08:00, 20:00" pattern="\\s*\\d{1,2}:\\d{2}(\\s*,\\s*\\d{1,2}:\\d{2})*\\s*" required></label>
+    <div class="row">
+      <label>מתאריך<input type="date" name="start" value="${m.start || dayKey()}"></label>
+      <label>עד (לא חובה)<input type="date" name="end" value="${m.end || ''}"></label>
+    </div>
+    <label>הערות<textarea name="notes" rows="2">${esc(m.notes)}</textarea></label>
+    <label class="check"><input type="checkbox" name="paused" ${m.paused ? 'checked' : ''}> מושהית</label>
+    <p class="muted small">🔔 תזכורת בשעה שנקבעה, וחוזרת כל ${S.settings.medNag} דק׳ עד שמסמנים "ניתן".</p>
+    ${isNew ? '' : `<button type="button" class="danger small" id="del">מחיקת התרופה</button>`}`,
+    d => {
+      const times = d.times.split(',').map(t => t.trim()).filter(Boolean).map(t => t.padStart(5, '0')).sort();
+      store.add('meds', { ...m, dogId: dogOf(m), name: d.name.trim(), dose: d.dose.trim(), repeat: d.repeat, every: +d.every || 2, times, start: d.start || dayKey(), end: d.end, notes: d.notes.trim(), paused: d.paused });
+    });
+  f.querySelector('select[name=repeat]').addEventListener('change', e => f.querySelector('.every').hidden = e.target.value !== 'interval');
+  f.querySelector('#del')?.addEventListener('click', () => { if (confirmInline('למחוק את התרופה?')) { store.remove('meds', m.id); $('#dlg').close(); } });
+}
+
+function pickMe() {
+  openDialog(`<h2>מי את/ה?</h2><p class="muted">כך נדע למי לשלוח תזכורות ומי רשם/ה מה.</p>${whoChips(me(), 'me')}`,
+    d => { if (d.me) localStorage.setItem('dog-me', d.me); render(); });
+}
+function pickDog() {
+  openDialog(`<h2>איזה כלב?</h2><div class="who">${dogs().map(d => `<label class="chipradio"><input type="radio" name="dog" value="${d.id}" ${d.id === dog().id ? 'checked' : ''}><span><img src="${dogPic(d)}" class="mav tiny" alt="">${esc(d.name)}</span></label>`).join('')}</div>`,
+    d => { localStorage.setItem('dog-current', d.dog); render(); }, { okText: 'בחירה' });
+}
+
+// תמונה: חיתוך לריבוע והקטנה ל-256 פיקסלים כדי שתסתנכרן מהר
+function pickPhoto(cb) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = () => {
+    const file = inp.files[0]; if (!file) return;
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(img.width, img.height), c = document.createElement('canvas');
+      c.width = c.height = 256;
+      c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 256, 256);
+      URL.revokeObjectURL(img.src);
+      cb(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.src = URL.createObjectURL(file);
+  };
+  inp.click();
+}
+
+// ---------- walk screen ----------
+const RING = 2 * Math.PI * 140;
+function renderWalk() {
+  const el = $('#walkView'), w = activeWalk();
+  if (!walkOpen || !w) { el.hidden = true; document.body.classList.remove('locked'); return; }
+  document.body.classList.add('locked');
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="wv-top">
+      <button class="round sm" data-act="closeWalk" aria-label="חזרה">›</button>
+      <div class="wv-title"><img src="${dogPic()}" alt="" class="avatar">${esc(dog().name)} בטיול</div>
+      <button class="round sm" data-act="cancelWalk" aria-label="ביטול הטיול">✕</button>
+    </div>
+    <div class="wv-ring">
+      <svg viewBox="0 0 300 300"><circle cx="150" cy="150" r="140" class="track"/><circle cx="150" cy="150" r="140" class="prog" id="wvProg" stroke-dasharray="${RING}" transform="rotate(-90 150 150)"/></svg>
+      <div class="wv-center">
+        <div class="wv-sub">🦮 ${hm(new Date(w.start))}</div>
+        <div class="wv-time" id="wvTime">${clock(Date.now() - w.start)}</div>
+        <div class="wv-sub">${esc(w.by || '')}</div>
+      </div>
+    </div>
+    <div class="wv-buttons">
+      <button class="round big ${w.pee ? 'on' : ''}" data-toggle="pee"><span>💧</span>פיפי${w.peeAt ? `<small>${hm(new Date(w.peeAt))}</small>` : ''}</button>
+      <button class="round big ${w.poop ? 'on' : ''}" data-toggle="poop"><span>💩</span>קקי${w.poopAt ? `<small>${hm(new Date(w.poopAt))}</small>` : ''}</button>
+    </div>
+    <button class="primary wv-end" data-act="endWalk">סיימנו טיול</button>`;
+  tickWalk();
+}
+function tickWalk() {
+  const w = activeWalk(); if (!walkOpen || !w) return;
+  const ms = Date.now() - w.start, goal = (S.settings.walkGoal || 30) * 60000;
+  const t = $('#wvTime'), p = $('#wvProg');
+  if (t) t.textContent = clock(ms);
+  if (p) { p.style.strokeDashoffset = RING * (1 - Math.min(1, ms / goal)); p.classList.toggle('done', ms >= goal); }
+}
+
+// ---------- views ----------
+const PHOTOS = [
+  { src: 'img/field.jpg', pos: '30% 35%' },
+  { src: 'img/tree.jpg', pos: '50% 62%' },
+  { src: 'img/walk1.jpg', pos: '70% 0%' }
+];
+function greeting() {
+  const h = new Date().getHours();
+  const part = h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 17 ? 'צהריים טובים' : h < 21 ? 'ערב טוב' : 'לילה טוב';
+  return `${part} מ${esc(dog().name)}!`;
+}
+const emptyPic = msg => `<div class="empty"><img src="${dogPic()}" alt=""><p>${msg}</p></div>`;
+
+function viewToday() {
+  const k = dayKey(), aw = activeWalk(), d = dog();
+  const ph = d.id === 'nessi' ? PHOTOS[Math.floor(Date.now() / 864e5) % PHOTOS.length] : d.photo ? { src: d.photo, pos: '50% 40%' } : null;
+  const done = mine(S.walks).filter(w => w.end);
+  const last = [...done].sort((a, b) => b.end - a.end)[0];
+  const today = done.filter(w => w.day === k);
+  const lastFood = lastEvent('food'), foodToday = mine(S.feeds).filter(e => evType(e) === 'food' && e.day === k).length;
+  return `
+  ${ph ? `<div class="photo" style="background-image:url(${ph.src});background-position:${ph.pos}">
+    <div class="photo-cap"><img src="${dogPic()}" alt="" class="avatar big">${greeting()}</div></div>`
+    : `<div class="hello"><img src="${dogPic()}" alt="" class="avatar big">${greeting()}</div>`}
+  ${aw ? `<button class="walkbar" data-act="openWalk"><span>🦮 בטיול עכשיו · ${esc(aw.by)}</span><b data-timer="${aw.start}">${clock(Date.now() - aw.start)}</b></button>`
+    : `<button class="primary go" data-act="startWalk">🦮 יוצאים לטיול</button>`}
+  <div class="muted small center lastline">${last ? `טיול אחרון ${ago(last.end)} (${esc(last.by)}, ${last.duration} דק׳)` : 'עוד לא נרשמו טיולים'} · היום ${today.length} טיולים</div>
+
+  <h2>🍖 אוכל</h2>
+  <button class="bigaction" data-log="food"><span class="ti">🍖</span><span class="grow"><b>האכלתי</b><small>${lastFood ? `אחרונה ${ago(lastFood.at)} · היום ${foodToday} פעמים` : 'עוד לא נרשמה האכלה'}</small></span><span class="plus">+</span></button>
+
+  <h2>💊 תרופות</h2>
+  ${medsList(k) || `<p class="muted small card">אין תרופות להיום. מוסיפים תרופה בהגדרות ← תרופות.</p>`}
+
+  <h2>📅 תורנות טיולים היום</h2>
+  <section class="card list">
+    ${S.settings.slots.map(s => {
+      const who = assigneeFor(k, s.id), w = slotWalk(k, s.id);
+      const late = !w && atTime(new Date(), s.time) < Date.now() - 30 * 60000;
+      return `<div class="item ${w ? 'done' : late ? 'late' : ''}">
+        <div class="when"><b>${esc(s.label)}</b><span>${s.time}</span></div>
+        <div class="grow">
+          <select data-assign="${s.id}" aria-label="אחראי/ת">${memberOptions(who)}</select>
+          ${w ? `<div class="muted small">✔️ ${esc(w.by)} · ${w.end ? `${w.duration} דק׳` : 'בטיול עכשיו'}${w.pee ? ' 💧' : ''}${w.poop ? ' 💩' : ''}</div>` : late ? `<div class="warn small">עוד לא יצאו</div>` : ''}
+        </div>
+        ${w ? (w.end ? `<button class="icon" data-editwalk="${w.id}" aria-label="עריכה">✏️</button>` : '')
+          : who !== me() && me() ? `<button class="small ghost" data-take="${s.id}">אני אוציא</button>` : ''}
+      </div>`;
+    }).join('')}
+  </section>`;
+}
+
+function medsList(k) {
+  const due = medsDue(k);
+  if (!due.length) return '';
+  return `<section class="card list">
+    ${due.map(({ med, time, log }) => `<div class="item ${log ? 'done' : atTime(new Date(), time) < Date.now() ? 'late' : ''}">
+      <div class="when"><b>💊</b><span>${time}</span></div>
+      <div class="grow"><b>${esc(med.name)}</b> <span class="muted">${esc(med.dose)}</span>
+        ${log ? `<div class="muted small">✔️ ${esc(log.by)} נתן/ה ב-${hm(new Date(log.at))}</div>` : ''}</div>
+      ${log ? `<button class="link small" data-undomed="${log.id}">ביטול</button>` : `<button class="small primary" data-givemed="${med.id}|${time}">ניתן</button>`}
+    </div>`).join('')}
+  </section>`;
+}
+
+function viewCare() {
+  const btn = type => { const T = EVENT_TYPES[type], l = lastEvent(type); return `<button class="bigaction care" data-log="${type}"><span class="ti">${T.icon}</span><span class="grow"><b>${T.label}</b><small>${l ? `אחרון ${ago(l.at)} · ${esc(l.by)}` : 'עוד לא נרשם'}</small></span><span class="plus">+</span></button>`; };
+  const hist = mine(S.feeds).filter(e => evType(e) !== 'food').sort((a, b) => b.at - a.at).slice(0, 60);
+  return `<h2>🪮 טיפוח</h2>
+  <div class="carelist">${btn('teeth')}${btn('bath')}${btn('brush')}</div>
+  <h3>היסטוריה</h3>
+  ${hist.length ? `<section class="card list">${hist.map(e => `<div class="item" data-editev="${e.id}"><div class="when"><b>${EVENT_TYPES[evType(e)].icon}</b><span>${hm(new Date(e.at))}</span></div>
+    <div class="grow"><b>${EVENT_TYPES[evType(e)].label}</b> <span class="muted small">${fmtDay(e.day)} · ${esc(e.by)}</span>${e.notes ? `<div class="muted small">${esc(e.notes)}</div>` : ''}</div></div>`).join('')}</section>`
+    : emptyPic('לחיצה אחת על כפתור רושמת את הטיפול עם השעה.')}`;
+}
+
+function viewLog() {
+  const walks = mine(S.walks).filter(w => w.end), events = mine(S.feeds);
+  const weekAgo = Date.now() - 7 * 864e5, week = walks.filter(w => w.start > weekAgo);
+  const per = {};
+  week.forEach(w => { const p = per[w.by || '?'] ||= { n: 0, m: 0 }; p.n++; p.m += w.duration || 0; });
   const items = [
-    ...S.walks.filter(w => w.end).map(w => ({ t: w.start, day: w.day, i: 'walk', b: 'טיול', s: walkText(w), n: w.notes, k: 'walks', id: w.id })),
-    ...S.feeds.map(f => ({ t: f.at, day: f.day, i: f.type || 'food', b: KINDS[f.type || 'food'], s: f.by, n: f.notes, k: 'feeds', id: f.id })),
-    ...S.medlog.map(l => ({ t: l.at, day: l.day, i: 'med', b: l.name || S.meds.find(m => m.id === l.medId)?.name || 'תרופה', s: l.by, k: 'medlog', id: l.id }))
-  ].sort((a, b) => b.t - a.t);
-  const days = [...new Set(items.map(i => i.day))].sort().reverse();
-  return `<div class="col page"><h1>יומן</h1>
-    <h2 style="margin-top:0">טיולים ב-7 הימים האחרונים</h2>
-    <div class="week">${S.settings.members.map(m => `<div>${avatar(m)}<strong>${week.filter(w => w.by === m).length}</strong>${esc(m)}</div>`).join('')}</div>
-    ${days.slice(0, more).map(d => `<h2>${dayName(d)}</h2>${items.filter(i => i.day === d).map(i => `<button class="row" data-a="edit" data-k="${i.k}" data-id="${esc(i.id)}"><time>${hm(i.t)}</time><span><b>${esc(i.b)}</b><span class="mute">${esc(i.s)}${i.n ? '<br>' + esc(i.n) : ''}</span></span>${ICON[i.i] || ''}</button>`).join('')}`).join('') || '<p style="padding:24px 0">עוד אין רישומים. מה שתרשמו במסך היום יופיע כאן.</p>'}
-    ${days.length > more ? '<button class="wide text" data-a="more">להציג ימים קודמים</button>' : ''}</div>`;
+    ...walks.map(w => ({ t: w.start, day: w.day, html: `<div class="item" data-editwalk="${w.id}"><div class="when"><b>🦮</b><span>${hm(new Date(w.start))}</span></div>
+      <div class="grow"><b>טיול ${w.duration} דק׳</b> ${w.pee ? '💧' : ''}${w.poop ? '💩' : ''} <span class="muted small">${esc(w.by)}</span>${w.notes ? `<div class="muted small">${esc(w.notes)}</div>` : ''}</div></div>` })),
+    ...events.map(e => ({ t: e.at, day: e.day, html: `<div class="item" data-editev="${e.id}"><div class="when"><b>${EVENT_TYPES[evType(e)].icon}</b><span>${hm(new Date(e.at))}</span></div>
+      <div class="grow"><b>${EVENT_TYPES[evType(e)].label}</b> <span class="muted small">${esc(e.by)}</span>${e.notes ? `<div class="muted small">${esc(e.notes)}</div>` : ''}</div></div>` })),
+    ...S.medlog.filter(l => S.meds.some(m => m.id === l.medId && dogOf(m) === dog().id)).map(l => ({ t: l.at, day: l.day, html: `<div class="item"><div class="when"><b>💊</b><span>${hm(new Date(l.at))}</span></div>
+      <div class="grow"><b>${esc(S.meds.find(m => m.id === l.medId)?.name)}</b> <span class="muted small">${esc(l.by)}</span></div></div>` }))
+  ].sort((a, b) => b.t - a.t).slice(0, 300);
+  const byDay = {};
+  items.forEach(i => (byDay[i.day] ||= []).push(i.html));
+  return `
+  <div class="row between"><h2>יומן</h2><button class="primary small" data-act="addWalk">+ טיול ידני</button></div>
+  <section class="card">
+    <b>7 ימים אחרונים:</b> ${week.length} טיולים, ממוצע ${week.length ? Math.round(week.reduce((s, w) => s + w.duration, 0) / week.length) : 0} דק׳
+    <div class="bars">${Object.entries(per).sort((a, b) => b[1].n - a[1].n).map(([who, p]) =>
+      `<div class="bar"><span>${esc(who)}</span><i style="width:${Math.round(100 * p.n / week.length)}%"></i><span>${p.n} · ${p.m} דק׳</span></div>`).join('')}</div>
+  </section>
+  ${Object.entries(byDay).map(([day, list]) => `<h3>${fmtDay(day)}</h3><section class="card list">${list.join('')}</section>`).join('') || emptyPic('עוד אין רישומים. התחילו בכפתור "יוצאים לטיול".')}`;
 }
 
-const settings = () => `<div class="col page"><h1>הגדרות</h1>
-  <h2>טיולים קבועים</h2><p class="mute" style="margin-bottom:10px">${S.settings.slots.map(s => `${esc(s.label)} ${s.time}`).join(' · ')}</p><button class="soft wide" data-a="rota">מי יוצא ומתי</button><button class="soft wide" style="margin-top:8px" data-a="hours">שינוי שעות</button>
-  <h2>המשפחה</h2>${S.settings.members.map(m => `<div class="row">${avatar(m)}<span><b>${esc(m)}</b></span><button class="x" data-a="rmMember" data-id="${esc(m)}" aria-label="הסרת ${esc(m)}">×</button></div>`).join('')}
-  <button class="soft wide" style="margin-top:12px" data-a="addMember">הוספת בן או בת משפחה</button>
-  <p class="demo">${S.example ? '' : '<button data-a="demo">להחזיר את נתוני הדוגמה</button>'}</p></div>`;
-
-// ---------- הכרטיס של נסי ----------
-const profile = () => ({ sex: 'נקבה', weight: '', weightAt: '', vet: {}, ...S.settings.profile });
-const setProfile = p => { S.settings.profile = { ...profile(), ...p }; };
-const telOf = v => String(v || '').replace(/[^\d+*]/g, '');
-const shortDate = d => `${+d.slice(8)}.${+d.slice(5, 7)}.${d.slice(0, 4)}`;
-function card() {
-  const p = profile(), v = p.vet, tel = telOf(v.phone);
-  return `<div class="col page">
-  <div class="id"><span class="pic" role="img" aria-label="תמונה של ${esc(S.settings.dogName)}"></span><h1>${esc(S.settings.dogName)}</h1></div>
-  <dl><div><dt>מין</dt><dd>${esc(p.sex)}</dd></div><div><dt>משקל</dt><dd>${p.weight ? `${esc(p.weight)} ק״ג<small>${p.weightAt ? 'נכון ל-' + shortDate(p.weightAt) : ''}</small>` : '<small>עוד לא מולא</small>'}</dd></div></dl>
-  <button class="soft wide" data-a="profile">עדכון פרטים</button>
-  <h2>תרופות</h2>${S.meds.map(m => `<button class="row" data-a="medEdit" data-id="${esc(m.id)}"><span class="ic">${ICON.med}</span><span><b>${esc(m.name)}</b><span class="mute">${m.paused ? 'מושהית' : `${REPEAT[m.repeat] || REPEAT.daily}, ${m.times.join(', ')}`}</span></span></button>`).join('')}
-  <button class="soft wide" style="margin-top:12px" data-a="medEdit">הוספת תרופה</button>
-  <h2>וטרינר</h2>${v.name || tel ? `<p><b>${esc(v.name || 'וטרינר')}</b>${v.address ? `<br>${esc(v.address)}` : ''}${v.phone ? `<br><bdi dir="ltr">${esc(v.phone)}</bdi>` : ''}</p>${tel ? `<a class="main big call" href="tel:${esc(tel)}">${ICON.phone}להתקשר לווטרינר</a>` : ''}<button class="text wide" data-a="vet">עריכת פרטי הווטרינר</button>`
-    : '<p class="mute">עם מספר טלפון יופיע כאן כפתור חיוג.</p><button class="soft wide" style="margin-top:12px" data-a="vet">הוספת וטרינר</button>'}</div>`;
+function setMeds() {
+  const list = mine(S.meds);
+  return `
+  <button class="primary wide" data-act="addMed">+ הוספת תרופה</button>
+  <section class="card list" style="margin-top:10px">
+    ${list.map(m => { const nd = nextDue(m); return `<div class="item ${m.paused || !nd ? 'dim' : ''}" data-editmed="${m.id}">
+      <div class="when"><b>💊</b></div>
+      <div class="grow"><b>${esc(m.name)}</b> <span class="muted">${esc(m.dose)}</span>
+        <div class="muted small">🔁 ${repeatText(m)} · ${(m.times || []).join(', ')}${m.paused ? ' · מושהית' : nd && nd !== dayKey() ? ` · הבא: ${fmtDay(nd)}` : ''}</div>
+        ${m.notes ? `<div class="muted small">${esc(m.notes)}</div>` : ''}</div>
+      <span class="muted">‹</span></div>`; }).join('') || emptyPic('אין תרופות. הוסיפו תרופה ונזכיר לתת אותה בזמן, כל יום, כל שבוע או כל חודש.')}
+  </section>`;
 }
+
+const SET_PAGES = {
+  meds: ['💊', 'תרופות'], users: ['👥', 'משתמשים'], dogs: ['🐕', 'כלבים'], rota: ['📅', 'תורנויות וזמני טיול'],
+  reminders: ['🔔', 'תזכורות'], device: ['📱', 'המכשיר הזה'], sync: ['👨‍👩‍👧', 'סנכרון משפחתי']
+};
+function viewSettings() {
+  if (!setPage) return `<h2>הגדרות</h2><section class="card list menu">
+    ${Object.entries(SET_PAGES).map(([k, [i, t]]) => `<button class="item" data-setpage="${k}"><span class="mi">${i}</span><span class="grow">${t}</span><span class="muted">‹</span></button>`).join('')}
+    </section><p class="muted small center">יומן הכלבה · גרסה 0.5</p>`;
+  const [i, t] = SET_PAGES[setPage];
+  return `<button class="link back" data-setpage="">› הגדרות</button><h2>${i} ${t}</h2>` + ({ meds: setMeds, users: setUsers, dogs: setDogs, rota: setRota, reminders: setReminders, device: setDevice, sync: setSync }[setPage])();
+}
+const setUsers = () => `<section class="card list">
+  ${S.settings.members.map((m, i) => `<div class="item">${avatar(m)}<b class="grow">${esc(m)}${m === me() ? ' <span class="muted small">(אני)</span>' : ''}</b>
+    <button class="small ghost" data-userphoto="${i}">📷 תמונה</button><button class="icon" data-deluser="${i}" aria-label="מחיקה">🗑️</button></div>`).join('')}
+  </section>
+  <form class="card row" id="addUser"><input name="name" placeholder="שם משתמש חדש" required><button class="primary small">הוספה</button></form>`;
+const setDogs = () => `<section class="card list">
+  ${dogs().map(d => `<div class="item"><img src="${dogPic(d)}" class="mav" alt="">
+    <input class="grow" value="${esc(d.name)}" data-dogname="${d.id}" aria-label="שם">
+    <button class="small ghost" data-dogphoto="${d.id}">📷</button>
+    ${dogs().length > 1 ? `<button class="icon" data-deldog="${d.id}" aria-label="מחיקה">🗑️</button>` : ''}</div>`).join('')}
+  </section>
+  <form class="card row" id="addDog"><input name="name" placeholder="שם כלב/ה נוסף/ת" required><button class="primary small">הוספה</button></form>
+  ${dogs().length > 1 ? `<p class="muted small">מחליפים כלב בלחיצה על התמונה שלמעלה.</p>` : ''}`;
+function setRota() {
+  const st = S.settings, rota = st.rotas?.[dog().id] || (dog().id === firstDogId() ? st.rota : {}) || {};
+  return `<form class="card" id="slotForm">
+    <h3>זמני טיול קבועים</h3>
+    ${st.slots.map((s, i) => `<div class="row slot"><input name="sl_${i}" value="${esc(s.label)}" aria-label="שם"><input type="time" name="st_${i}" value="${s.time}" aria-label="שעה"><button type="button" class="icon" data-delslot="${i}" aria-label="מחיקה">🗑️</button></div>`).join('')}
+    <button type="button" class="link" data-act="addSlot">+ זמן טיול</button>
+    <button class="primary wide">שמירת זמנים</button>
+  </form>
+  <h3>תורנות קבועה לפי ימים${dogs().length > 1 ? ` (${esc(dog().name)})` : ''}</h3>
+  <p class="muted small">ברירת המחדל לכל שבוע. אפשר לשנות טיול מסוים במסך "היום".</p>
+  <section class="card rota"><table>
+    <tr><th></th>${st.slots.map(s => `<th>${esc(s.label)}</th>`).join('')}</tr>
+    ${WEEKDAYS.map((d, wd) => `<tr><th>${d}</th>${st.slots.map(s => `<td><select data-rota="${wd}|${s.id}">${memberOptions(rota?.[wd]?.[s.id], '—')}</select></td>`).join('')}</tr>`).join('')}
+  </table></section>`;
+}
+const setReminders = () => `<form class="card" id="remForm">
+  <label>תזכורת לתורן/ית כמה דקות לפני הטיול<input type="number" name="remindBefore" min="0" max="120" value="${S.settings.remindBefore}" inputmode="numeric"></label>
+  <label>תזכורת חוזרת לתרופה כל (דקות)<input type="number" name="medNag" min="5" max="240" value="${S.settings.medNag}" inputmode="numeric"></label>
+  <label>יעד אורך טיול (דקות, לטבעת בשעון)<input type="number" name="walkGoal" min="5" max="240" value="${S.settings.walkGoal}" inputmode="numeric"></label>
+  <button class="primary wide">שמירה</button></form>`;
+function setDevice() {
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  return `<section class="card">
+    <div class="row between"><span>אני: <b>${esc(me()) || 'לא נבחר'}</b></span><button class="small ghost" data-act="pickMe">שינוי</button></div>
+    <div class="row between"><span>התראות: <b>${{ granted: 'פעילות ✔️', denied: 'חסומות בהגדרות הטלפון', default: 'כבויות', unsupported: 'לא נתמכות (באייפון: רק מהאייקון שהותקן)' }[perm]}</b></span>
+      ${perm === 'default' ? '<button class="small primary" data-act="enableNotif">הפעלה</button>' : perm === 'granted' ? '<button class="small ghost" data-act="testNotif">בדיקה</button>' : ''}</div>
+  </section>`;
+}
+function setSync() {
+  const fid = getFamilyId();
+  return `<section class="card">
+    ${!cloudAvailable() ? `<p class="muted">הסנכרון לא הוגדר. הנתונים נשמרים רק במכשיר הזה.</p>`
+    : store.mode === 'cloud' ? `<p>✔️ מחובר/ת למשפחה. כל שינוי מופיע אצל כולם.</p>
+      <p>קוד המשפחה: <b class="code">${esc(fid)}</b></p>
+      <div class="row"><button class="small primary" data-act="shareFamily">שליחת הזמנה</button><button class="small ghost" data-act="leaveFamily">התנתקות</button></div>`
+    : `<p class="muted">${esc(store.error || 'כרגע הנתונים רק במכשיר הזה.')}</p>
+      <button class="primary wide" data-act="createFamily">יצירת משפחה חדשה (הנתונים מכאן יעלו)</button>
+      <div class="row"><input id="joinCode" placeholder="קוד משפחה שקיבלתם" autocomplete="off"><button class="small" data-act="joinFamily">הצטרפות</button></div>`}
+  </section>`;
+}
+
+const VIEWS = { today: viewToday, care: viewCare, log: viewLog, settings: viewSettings };
 
 function render() {
-  $('#view').innerHTML = { today, journal, card, settings }[view]();
-  $('#tabs').innerHTML = [['today', 'היום', 'home'], ['journal', 'יומן', 'log'], ['card', S.settings.dogName, 'walk']].map(([v, t, i]) => `<button data-a="go" data-v="${v}" ${v === view ? 'aria-current="page"' : ''}>${ICON[i]}${esc(t)}</button>`).join('');
+  if (!S) return;
+  const a = document.activeElement;
+  if (a && a.closest?.('#view form, #view input:not([type=file])') && a.tagName !== 'BUTTON') return; // לא לדרוס הקלדה
+  if (!VIEWS[tab]) tab = 'today';
+  document.title = `יומן ${dog().name}`;
+  $('#title').innerHTML = `<img src="${dogPic()}" alt="" class="avatar">${esc(dog().name)}${dogs().length > 1 ? ' <small>▾</small>' : ''}`;
+  $('#whoami').innerHTML = me() ? `${avatar(me(), 'tiny')}${esc(me())}` : '👤 מי את/ה?';
+  $('#view').innerHTML = VIEWS[tab]();
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  if (walkOpen) renderWalk();
 }
 
-// ---------- חלונות ----------
-// כל חלון מחזיר [html, מה עושים בשמירה]. הארגומנט הוא JSON כדי שאפשר יהיה לשחזר חלון פתוח.
-const vals = () => { const d = new FormData($('#form')); return { ...Object.fromEntries(d), did: d.getAll('did'), times: d.getAll('times') }; };
-const SHEETS = {
-  who: ({ then }) => [`<h2>מי רושם במכשיר הזה?</h2>${chips('me', S.settings.members.map(m => [m, m]), S.me, 'xl')}${ok('זה אני')}`,
-    v => { if (!v.me) return; S.me = v.me; save(); if (then) A[then.a](then); }],
-  walk: ({ w, late }) => [`<h2>איך היה הטיול?</h2>${late ? '<p class="late">הטיול נשאר פתוח הרבה זמן. כדאי לבדוק את המשך.</p>' : ''}${peePoop(w)}${stepper(w.duration)}<label><span>הערות (לא חובה)</span><textarea name="notes" rows="2" placeholder="למשל: פגשה חברים, משכה ברצועה">${esc(w.notes)}</textarea></label>${ok('שמירה')}${close('עוד לא, חזרה')}`,
-    v => { const duration = +v.duration, start = w.live ? w.start : Date.now() - duration * 6e4, { live, ...x } = w;
-      change('הטיול נרשם', () => put('walks', { ...x, notes: v.notes.trim(), start, day: dayKey(start), slot: w.live ? w.slot : guessSlot(start), end: start + duration * 6e4, duration, pee: v.did.includes('pee'), poop: v.did.includes('poop') })); }],
-  fed: ({ t, by }) => [`<h2>רגע, נראה שכבר אכלה</h2><p>${esc(by)} רשם/ה אוכל ב-${hm(t)} (${ago(t)}).</p><button type="button" class="main big" style="margin:0" data-a="close">אז לא נותנים שוב</button><button class="soft wide" value="ok">לרשום ארוחה נוספת</button>`, () => logFeed('food')],
-  turn: ({ day, slot }) => { const s = S.settings.slots.find(x => x.id === slot); return [`<h2>מי יוצא לטיול ${esc(s.label)}?</h2><p class="mute">רק ל${day === dayKey() ? 'היום' : 'מחר'}. התורות הקבועות לא משתנות.</p>${chips('m', S.settings.members.map(m => [m, m]), turnOf(day, slot), 'xl')}${ok('שמירה')}${close()}`,
-    v => v.m && change(`${v.m} בטיול ${s.label}`, () => put('assign', { id: `${day}_${slot}`, member: v.m, by: S.me, at: Date.now() }))]; },
-  other: () => [`<h2>מה להוסיף?</h2>${['bath', 'brush', 'teeth'].map(k => { const l = S.feeds.filter(f => f.type === k).sort((a, b) => b.at - a.at)[0]; return `<button type="button" class="row" data-a="care" data-k="${k}"><span class="ic">${ICON[k]}</span><span><b>${KINDS[k]}</b><span class="mute">${l ? 'בפעם האחרונה ' + ago(l.at) : 'עוד לא נרשם'}</span></span><span class="plus" aria-hidden="true">+</span></button>`; }).join('')}${close()}`],
-  edit: ({ k, id }) => {
-    const x = S[k].find(y => y.id === id), t = x.start || x.at, walk = k === 'walks';
-    return [`<h2>${walk ? 'טיול' : k === 'medlog' ? esc(x.name || 'תרופה') : KINDS[x.type || 'food']}</h2>${walk ? peePoop(x) + stepper(x.duration) : ''}
-      ${field('מי?', people('by', x.by))}<div class="two"><label><span>שעה</span><input type="time" name="time" value="${hm(t)}" required></label><label><span>תאריך</span><input type="date" name="day" value="${dayKey(t)}" max="${dayKey()}" required ${k === 'medlog' ? 'readonly' : ''}></label></div>
-      ${k === 'medlog' ? '' : `<label><span>הערה</span><textarea name="notes" rows="2">${esc(x.notes)}</textarea></label>`}${ok('שמירה')}<button type="button" class="wide del" data-a="del" data-k="${k}" data-id="${esc(id)}">מחיקה</button>${close()}`,
-      v => { const n = at(v.day, v.time), y = { ...x, by: v.by || x.by, day: k === 'medlog' ? x.day : v.day, ...(v.notes === undefined ? {} : { notes: v.notes.trim() }) };
-        Object.assign(y, walk ? { start: n, duration: +v.duration, end: n + v.duration * 6e4, pee: v.did.includes('pee'), poop: v.did.includes('poop') } : { at: n });
-        change('הרישום עודכן', () => put(k, y)); }];
-  },
-  med: ({ id }) => {
-    const m = S.meds.find(x => x.id === id) || { times: ['08:00'], repeat: 'daily', start: dayKey() };
-    const kinds = ['daily', 'weekly', 'monthly', ...(['interval', 'once'].includes(m.repeat) ? [m.repeat] : [])];
-    return [`<h2>${id ? 'עריכת תרופה' : 'תרופה חדשה'}</h2><label><span>שם</span><input type="text" name="name" value="${esc(m.name)}" required></label><label><span>כמה נותנים</span><input type="text" name="dose" value="${esc(m.dose)}" placeholder="למשל: כדור אחד עם האוכל"></label>
-      ${field('כל כמה זמן?', chips('repeat', kinds.map(r => [r, REPEAT[r]]), m.repeat || 'daily'))}<fieldset><legend>באיזו שעה?</legend><div class="times" id="times">${m.times.map(timeRow).join('')}</div><button type="button" class="text" data-a="addTime">עוד שעה ביום</button></fieldset>
-      <label id="from" ${(m.repeat || 'daily') === 'daily' ? 'hidden' : ''}><span>החל מתאריך</span><input type="date" name="start" value="${m.start || dayKey()}" required></label>${ok('שמירה')}${id ? `<button type="button" class="wide del" data-a="del" data-k="meds" data-id="${esc(id)}">הפסקנו לתת</button>` : ''}${close()}`,
-      v => v.name.trim() && change('התרופה נשמרה', () => put('meds', { ...m, id: id || uid(), name: v.name.trim(), dose: v.dose.trim(), repeat: v.repeat, start: v.start, paused: false, times: [...new Set(v.times.filter(Boolean))].sort() }))];
-  },
-  // בוחרים שם ולוחצים על הטיולים שלו. נשמר מיד, לכל שבוע.
-  rota: ({ who }) => [`<h2>מי יוצא ומתי</h2><p>בוחרים שם, ואז לוחצים על הטיולים שלו.</p>
-    <div class="chips">${S.settings.members.map(m => `<label><input type="radio" name="who" value="${esc(m)}" ${m === who ? 'checked' : ''}><span>${esc(m)}</span></label>`).join('')}</div>
-    <div class="scroll"><table><tr><td></td>${S.settings.slots.map(s => `<th><button type="button" data-a="paint" data-s="${esc(s.id)}" aria-label="${esc(who)}, ${esc(s.label)} בכל הימים">${esc(s.label)}<small>כל השבוע</small></button></th>`).join('')}</tr>
-    ${WEEK.map((d, i) => `<tr><th>${d}</th>${S.settings.slots.map(s => { const m = rota()[i]?.[s.id]; return `<td><button type="button" data-a="paint" data-s="${esc(s.id)}" data-d="${i}" aria-label="${d} ${esc(s.label)}: ${esc(m || 'לא נקבע')}">${m ? avatar(m) : '<span class="av none"></span>'}</button></td>`; }).join('')}</tr>`).join('')}</table></div>${ok('סיימתי')}`, () => toast('התורות נשמרו')],
-  hours: () => [`<h2>שעות הטיולים</h2>${S.settings.slots.map(s => `<div class="slot"><input type="text" name="l_${esc(s.id)}" value="${esc(s.label)}" aria-label="שם הטיול"><input type="time" name="t_${esc(s.id)}" value="${s.time}" aria-label="שעה" required>${S.settings.slots.length > 1 ? `<button type="button" class="x" data-a="rmSlot" data-id="${esc(s.id)}" aria-label="הסרת ${esc(s.label)}">×</button>` : ''}</div>`).join('')}
-    <button type="button" class="soft wide" data-a="addSlot">עוד טיול קבוע</button>${ok('שמירה')}`, v => { keepHours(v); toast('השעות נשמרו'); }],
-  profile: () => { const p = profile(); return [`<h2>הפרטים של ${esc(S.settings.dogName)}</h2>${field('מין', chips('sex', [['נקבה', 'נקבה'], ['זכר', 'זכר']], p.sex))}<label><span>משקל בק״ג</span><input type="number" name="weight" inputmode="decimal" step="0.1" min="0.5" max="120" value="${esc(p.weight)}"></label>${ok('שמירה')}${close()}`,
-    v => change('הפרטים נשמרו', () => setProfile({ sex: v.sex || p.sex, weight: v.weight, weightAt: v.weight === p.weight ? p.weightAt : v.weight && dayKey() }))]; },
-  vet: () => { const v = profile().vet; return [`<h2>פרטי הווטרינר</h2><label><span>שם הווטרינר או המרפאה</span><input type="text" name="name" value="${esc(v.name)}"></label><label><span>טלפון</span><input type="tel" name="phone" dir="ltr" value="${esc(v.phone)}"></label><label><span>כתובת (לא חובה)</span><input type="text" name="address" value="${esc(v.address)}"></label>${ok('שמירה')}${close()}`,
-    x => change('פרטי הווטרינר נשמרו', () => setProfile({ vet: { name: x.name.trim(), phone: x.phone.trim(), address: x.address.trim() } }))]; },
-  member: () => [`<h2>מי מצטרף?</h2><label><span>שם</span><input type="text" name="name" required></label>${ok('הוספה')}${close()}`,
-    v => { const n = v.name.trim(); if (n && !S.settings.members.includes(n)) change(`${n} במשפחה`, () => S.settings.members.push(n)); }]
-};
-const timeRow = t => `<div><input type="time" name="times" value="${t}" required aria-label="שעה"><button type="button" class="x" data-a="rmTime" aria-label="הסרת השעה">×</button></div>`;
-const sortSlots = l => l.sort((a, b) => a.time.localeCompare(b.time));
-function keepHours(v) {
-  S.settings.slots = sortSlots(S.settings.slots.map(s => ({ ...s, label: v[`l_${s.id}`]?.trim() || s.label, time: v[`t_${s.id}`] || s.time })));
-  save();
-}
-let sheet = null, onOk = null;
-function open(name, arg = {}) {
-  const [html, fn] = SHEETS[name](arg), d = $('#sheet');
-  sheet = { name, arg }; onOk = fn; $('#form').innerHTML = html;
-  if (!d.open) d.showModal();
-  const h = $('#form h2'); h.id = 'sheetTitle'; h.tabIndex = -1; h.focus(); d.scrollTop = 0;
-}
-$('#sheet').addEventListener('close', () => { sheet = null; });
-$('#sheet').addEventListener('click', e => { if (e.target === $('#sheet')) $('#sheet').close(); });
-$('#form').addEventListener('submit', e => { e.preventDefault(); const v = vals(), fn = onOk; $('#sheet').close(); fn?.(v); });
-$('#form').addEventListener('change', e => {
-  if (e.target.name === 'who') reopen({ who: e.target.value }, `[name=who][value="${CSS.escape(e.target.value)}"]`);
-  if (e.target.name === 'repeat') $('#from').hidden = e.target.value === 'daily';
-});
-function reopen(arg, focus) { const d = $('#sheet'), y = d.scrollTop; open(sheet.name, arg); $(focus)?.focus({ preventScroll: true }); d.scrollTop = y; }
-
-// ---------- פעולות ----------
-const logFeed = type => change(type === 'food' ? 'האוכל נרשם' : `${KINDS[type]}: נרשם`, () => put('feeds', { id: uid(), type, day: dayKey(), at: Date.now(), by: S.me, notes: '' }));
-const fresh = n => { const { me } = S, p = S.settings.profile; S = { ...n, me }; if (p) S.settings.profile = p; }; // הכרטיס של נסי לא נמחק
-const NEEDS_ME = ['start', 'past', 'feed', 'med', 'care'];
-const A = {
-  go: d => { view = d.v; more = 7; render(); scrollTo(0, 0); },
-  close: () => $('#sheet').close(),
-  who: () => open('who'),
-  more: () => { more += 14; render(); },
-  start: () => { if (!active()) change('טיול נעים', () => put('walks', { id: uid(), day: dayKey(), start: Date.now(), end: null, by: S.me, slot: guessSlot(Date.now()), notes: '', pee: false, poop: false })); },
-  finish: () => { const w = active(), m = Math.max(1, Math.round((Date.now() - w.start) / 6e4)), late = m > 180; open('walk', { w: { ...w, live: true, duration: late ? 30 : m }, late }); },
-  cancelWalk: () => change('הטיול בוטל', () => drop('walks', active().id)),
-  past: () => open('walk', { w: { id: uid(), by: S.me, notes: '', duration: 20 } }),
-  turn: () => { const n = nextSlot(); open('turn', { day: n.day, slot: n.id }); },
-  feed: () => { const l = S.feeds.filter(f => (f.type || 'food') === 'food').sort((a, b) => b.at - a.at)[0]; l && Date.now() - l.at < FED_RECENTLY ? open('fed', { t: l.at, by: l.by }) : logFeed('food'); },
-  med: d => { const m = S.meds.find(x => x.id === d.id); change(`${m.name}: נרשם`, () => put('medlog', { id: `${m.id}_${d.d}_${d.t}`, medId: m.id, name: m.name, day: d.d, time: d.t, by: S.me, at: Date.now() })); },
-  tips: () => { allTips = !allTips; render(); },
-  hideTip: d => change('הוסתר', () => { S.hiddenTips = [...(S.hiddenTips || []), d.id].slice(-60); }),
-  other: () => open('other'),
-  care: d => { $('#sheet').close(); logFeed(d.k); },
-  edit: d => open('edit', { k: d.k, id: d.id }),
-  del: d => { $('#sheet').close(); change('נמחק', () => drop(d.k, d.id)); },
-  profile: () => open('profile'),
-  vet: () => open('vet'),
-  medEdit: d => open('med', { id: d.id }),
-  addTime: () => $('#times').insertAdjacentHTML('beforeend', timeRow('20:00')),
-  rmTime: (d, el) => { if ($('#times').children.length > 1) el.parentElement.remove(); },
-  rota: () => open('rota', { who: S.me || S.settings.members[0] }),
-  hours: () => open('hours'),
-  paint: d => {
-    const { who } = sheet.arg, days = d.d === undefined ? [0, 1, 2, 3, 4, 5, 6] : [+d.d], mine = days.every(i => rota()[i]?.[d.s] === who);
-    days.forEach(i => { (rota()[i] ||= {})[d.s] = mine ? '' : who; });
-    save(); reopen({ who }, `[data-s="${CSS.escape(d.s)}"]${d.d === undefined ? ':not([data-d])' : `[data-d="${d.d}"]`}`);
-  },
-  addSlot: () => { keepHours(vals()); S.settings.slots.push({ id: uid(), label: 'טיול', time: '16:00' }); sortSlots(S.settings.slots); save(); open('hours'); },
-  rmSlot: d => { keepHours(vals()); S.settings.slots = S.settings.slots.filter(s => s.id !== d.id); save(); open('hours'); },
-  addMember: () => open('member'),
-  rmMember: d => { if (S.settings.members.length > 1) change(`${d.id} הוסר/ה. הרישומים נשארו`, () => { S.settings.members = S.settings.members.filter(m => m !== d.id); if (S.me === d.id) S.me = ''; }); },
-  clear: () => change('מתחילים ריק', () => { fresh(base()); }),
-  demo: () => change('נתוני הדוגמה חזרו', () => { fresh(example()); })
-};
-const step = n => { const v = Math.min(300, Math.max(1, n > 0 ? Math.floor(+$('#durv').value / 5) * 5 + n : Math.ceil(+$('#durv').value / 5) * 5 + n)); $('#durv').value = v; $('#dur').textContent = `${v} דקות`; };
+// ---------- events ----------
 document.addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.step) return step(+b.dataset.step);
-  const d = { ...b.dataset }; if (!d.a) return;
-  if (NEEDS_ME.includes(d.a) && !S.me) return open('who', { then: d });
-  A[d.a](d, b);
+  const t = e.target.closest('button, [data-editwalk], [data-editev], [data-editmed], #title');
+  if (!t || t.closest('dialog')) return;
+  const d = t.dataset;
+  if (t.id === 'title') return dogs().length > 1 && pickDog();
+  if (t.id === 'whoami') return pickMe();
+  if (d.tab) { tab = d.tab; setPage = ''; sessionStorage.setItem('dog-tab', tab); render(); scrollTo(0, 0); return; }
+  if (d.setpage !== undefined) { setPage = d.setpage; render(); scrollTo(0, 0); return; }
+  if (d.toggle) return actions.toggle(d.toggle);
+  if (d.log) return actions.logEvent(d.log);
+  if (d.act) {
+    const a = d.act;
+    if (actions[a]) return actions[a]();
+    if (a === 'addWalk') return editWalk({ id: uid(), dogId: dog().id, by: me(), slot: guessSlot() });
+    if (a === 'addMed') return editMed({ id: uid(), dogId: dog().id, times: ['08:00'], repeat: 'daily' });
+    if (a === 'pickMe') return pickMe();
+    if (a === 'enableNotif') return Notification.requestPermission().then(render);
+    if (a === 'testNotif') return notify('בדיקה', 'ככה תיראה תזכורת 🐕', 'test');
+    if (a === 'addSlot') return store.setSettings({ slots: [...S.settings.slots, { id: uid(), label: 'טיול', time: '16:00' }] });
+    if (a === 'createFamily') { const c = newFamilyCode(); localStorage.setItem('dog-family-new', c); setFamilyId(c); return location.reload(); }
+    if (a === 'joinFamily') { const c = $('#joinCode').value.trim().toLowerCase(); if (!c) return toast('הזינו קוד'); setFamilyId(c); return location.reload(); }
+    if (a === 'leaveFamily') { if (confirmInline('להתנתק מהמשפחה במכשיר הזה?')) { setFamilyId(null); localStorage.removeItem('dog-family-ok'); location.reload(); } return; }
+    if (a === 'shareFamily') return shareInvite();
+  }
+  if (d.delslot) { const sl = [...S.settings.slots]; sl.splice(+d.delslot, 1); return store.setSettings({ slots: sl }); }
+  if (d.take) return actions.assign(dayKey(), d.take, me());
+  if (d.givemed) { const [id, time] = d.givemed.split('|'); return actions.giveMed(id, time); }
+  if (d.undomed) return actions.undoMed(d.undomed);
+  if (d.editwalk) return editWalk(S.walks.find(w => w.id === d.editwalk));
+  if (d.editev) return editEvent(S.feeds.find(x => x.id === d.editev));
+  if (d.editmed) return editMed(S.meds.find(m => m.id === d.editmed));
+  if (d.userphoto) { const m = S.settings.members[+d.userphoto]; return pickPhoto(url => store.setSettings({ memberPhotos: { ...(S.settings.memberPhotos || {}), [m]: url } })); }
+  if (d.deluser) {
+    const m = S.settings.members[+d.deluser];
+    if (S.settings.members.length > 1 && confirmInline(`להסיר את ${m}? ההיסטוריה שלו/ה נשארת.`)) store.setSettings({ members: S.settings.members.filter(x => x !== m) });
+    return;
+  }
+  if (d.dogphoto) return pickPhoto(url => store.setSettings({ dogs: dogs().map(x => x.id === d.dogphoto ? { ...x, photo: url } : x) }));
+  if (d.deldog) {
+    const x = dogs().find(y => y.id === d.deldog);
+    if (confirmInline(`להסיר את ${x.name}? הרישומים שלו/ה יוסתרו.`)) { store.setSettings({ dogs: dogs().filter(y => y.id !== d.deldog) }); if (dog().id === d.deldog) localStorage.removeItem('dog-current'); }
+  }
 });
 
-// שחזור חלון פתוח כשהעמוד מתעדכן
-const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ view, more, allTips, sheet, v: sheet && vals() }));
-const boot = d => {
-  view = d.view || 'today'; more = d.more || 7; allTips = !!d.allTips; render();
-  if (d.sheet) try {
-    open(d.sheet.name, d.sheet.arg);
-    if ($('#times')) $('#times').innerHTML = d.v.times.map(timeRow).join('');
-    for (const el of $('#form').elements) if (el.name && el.name !== 'times') el.type === 'checkbox' || el.type === 'radio' ? el.checked = [].concat(d.v[el.name] || []).includes(el.value) : el.value = d.v[el.name] ?? el.value;
-    if ($('#from')) $('#from').hidden = d.v.repeat === 'daily';
-    if ($('#dur')) $('#dur').textContent = `${$('#durv').value} דקות`;
-  } catch { $('#sheet').close(); }
-};
-hot?.ready ? hot.ready(boot) : boot(hot?.data || {});
-setInterval(() => { if (!sheet && view === 'today') render(); }, 6e4);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet) render(); });
+document.addEventListener('change', e => {
+  const d = e.target.dataset;
+  if (d.assign !== undefined) actions.assign(dayKey(), d.assign, e.target.value);
+  if (d.rota) {
+    const [wd, slot] = d.rota.split('|');
+    const cur = S.settings.rotas?.[dog().id] || (dog().id === firstDogId() ? S.settings.rota : {}) || {};
+    const rota = structuredClone(cur);
+    (rota[wd] ||= {})[slot] = e.target.value;
+    store.setSettings({ rotas: { ...(S.settings.rotas || {}), [dog().id]: rota } });
+  }
+  if (d.dogname) { const v = e.target.value.trim(); if (v) { e.target.blur(); store.setSettings({ dogs: dogs().map(x => x.id === d.dogname ? { ...x, name: v } : x) }); } }
+});
+
+document.addEventListener('submit', e => {
+  const id = e.target.id, f = Object.fromEntries(new FormData(e.target));
+  if (!['slotForm', 'remForm', 'addUser', 'addDog'].includes(id)) return;
+  e.preventDefault(); document.activeElement?.blur();
+  if (id === 'slotForm') {
+    const slots = S.settings.slots.map((s, i) => ({ ...s, label: f[`sl_${i}`] || s.label, time: f[`st_${i}`] || s.time })).sort((a, b) => a.time.localeCompare(b.time));
+    store.setSettings({ slots });
+  }
+  if (id === 'remForm') store.setSettings({ remindBefore: +f.remindBefore || 0, medNag: Math.max(5, +f.medNag || 30), walkGoal: Math.max(5, +f.walkGoal || 30) });
+  if (id === 'addUser') { const n = f.name.trim(); if (n && !S.settings.members.includes(n)) store.setSettings({ members: [...S.settings.members, n] }); }
+  if (id === 'addDog') { const n = f.name.trim(); if (n) store.setSettings({ dogs: [...dogs(), { id: uid(), name: n, photo: '' }] }); }
+  toast('נשמר');
+});
+
+async function shareInvite() {
+  const url = `${location.origin}${location.pathname}?join=${getFamilyId()}`;
+  const text = `הצטרפו ליומן של ${dog().name}: ${url}`;
+  if (navigator.share) { try { await navigator.share({ title: 'יומן הכלבה', text, url }); } catch { } }
+  else { await navigator.clipboard?.writeText(text); toast('הקישור הועתק'); }
 }
+
+// ---------- reminders ----------
+async function notify(title, body, tag) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') { toast(`🔔 ${body}`); return; }
+  const reg = await navigator.serviceWorker?.getRegistration();
+  const opts = { body, tag, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', lang: 'he', dir: 'rtl', vibrate: [200, 100, 200] };
+  if (reg) reg.showNotification(title, opts); else new Notification(title, opts);
+}
+const once = (key, fn) => { const k = `dog-n-${key}`; if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); fn(); };
+let lastAssign = null;
+
+function checkReminders() {
+  if (!S) return;
+  const k = dayKey(), now = Date.now(), iam = me(), cur = localStorage.getItem('dog-current');
+  for (const dd of dogs()) {
+    localStorage.setItem('dog-current', dd.id); // הערכה לכל כלב
+    const name = dd.name;
+    for (const s of S.settings.slots) {
+      const at = atTime(new Date(), s.time).getTime(), who = assigneeFor(k, s.id);
+      if (slotWalk(k, s.id)) continue;
+      if (who && who === iam && now >= at - S.settings.remindBefore * 60000 && now < at + 60 * 60000)
+        once(`walk-${dd.id}-${k}-${s.id}`, () => notify(`תורך להוציא את ${name} 🦮`, `טיול ${s.label} בשעה ${s.time}`, `walk-${s.id}`));
+      if (now >= at + 45 * 60000 && now < at + 3 * 3600000)
+        once(`late-${dd.id}-${k}-${s.id}`, () => notify(`טיול ה${s.label} של ${name} עוד לא סומן`, who ? `${who} אחראי/ת. מישהו הוציא?` : 'אף אחד לא אחראי. מישהו יכול לצאת?', `late-${s.id}`));
+    }
+    const nag = (S.settings.medNag || 30) * 60000;
+    for (const { med, time, log } of medsDue(k)) {
+      const at = atTime(new Date(), time).getTime();
+      if (log || now < at || now > at + 4 * 3600000) continue;
+      const n = Math.floor((now - at) / nag);
+      once(`med-${k}-${med.id}-${time}-${n}`, () => notify(`${n ? 'תזכורת: ' : ''}הגיע זמן ${med.name} 💊`, `${name}: ${med.dose || ''} (${time})`.trim(), `med-${med.id}`));
+    }
+  }
+  cur ? localStorage.setItem('dog-current', cur) : localStorage.removeItem('dog-current');
+  // עדכון: מישהו אחר העביר אליי טיול
+  const now_ = new Map(S.settings.slots.map(s => [s.id, assigneeFor(k, s.id)]));
+  if (lastAssign && iam) for (const [slot, who] of now_) {
+    const a = S.assign.find(x => x.id === assignId(k, slot));
+    if (who === iam && lastAssign.get(slot) !== iam && a && a.by !== iam) {
+      const s = S.settings.slots.find(x => x.id === slot);
+      notify('עדכון תורנות', `${a.by || 'מישהו'} העביר/ה אלייך את טיול ה${s.label} (${s.time})`, `assign-${slot}`);
+    }
+  }
+  lastAssign = now_;
+}
+
+// ---------- boot ----------
+(async () => {
+  const join = new URLSearchParams(location.search).get('join');
+  if (join && cloudAvailable() && join !== getFamilyId()) { setFamilyId(join); history.replaceState(null, '', location.pathname); }
+  store = await createStore();
+  store.onError = () => toast('שגיאת סנכרון, נסו שוב');
+  if (store.error) toast(store.error);
+  store.on(state => { S = state; render(); renderWalk(); checkReminders(); });
+  if (!me()) pickMe();
+  setInterval(() => {
+    tickWalk();
+    document.querySelectorAll('[data-timer]').forEach(el => el.textContent = clock(Date.now() - +el.dataset.timer));
+  }, 1000);
+  setInterval(checkReminders, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkReminders(); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+})();
