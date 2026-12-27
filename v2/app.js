@@ -54,6 +54,7 @@ function example() {
     [['07:40', 1], ['18:10', 0]].forEach(([t, m], i) => { if (at(day, t) < now) s.feeds.push({ id: `f${d}${i}`, type: 'food', day, at: at(day, t), by: M[m], notes: '' }); });
   }
   const b = shift(today, -3); s.feeds.push({ id: 'b1', type: 'bath', day: b, at: at(b, '16:00'), by: M[2], notes: '' });
+  const lw = s.walks.at(-1); if (lw) lw.pee = lw.poop = false; // כדי שיראו המלצה בדוגמה
   s.meds.push({ id: 'm1', name: 'תרופה לדוגמה', dose: 'כדור אחד עם האוכל', repeat: 'daily', times: ['20:00'], start: shift(today, -6) });
   return s;
 }
@@ -90,7 +91,45 @@ function medDue(m, day) {
   return { weekly: n % 7 === 0, interval: n % (+m.every || 1) === 0, once: n === 0,
     monthly: d.getDate() === Math.min(+m.start.slice(8), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) }[m.repeat] ?? true;
 }
-const medsToday = () => S.meds.filter(m => medDue(m, dayKey())).flatMap(m => m.times.map(time => ({ m, time, log: S.medlog.find(l => l.medId === m.id && l.day === dayKey() && l.time === time) }))).sort((a, b) => a.time.localeCompare(b.time));
+const medsOn = day => S.meds.filter(m => medDue(m, day)).flatMap(m => m.times.map(time => ({ m, time, day, log: S.medlog.find(l => l.medId === m.id && l.day === day && l.time === time) }))).sort((a, b) => a.time.localeCompare(b.time));
+// אחרי חצות עדיין מוצגת תרופה מאתמול שלא נרשמה ב-6 השעות האחרונות
+const medsToday = () => [...medsOn(shift(dayKey(), -1)).filter(x => !x.log && Date.now() - at(x.day, x.time) < 6 * HOUR), ...medsOn(dayKey())];
+const isFood = f => (f.type || 'food') === 'food';
+
+// ---------- המלצות ----------
+// הכללים קבועים בכוונה, בלי מסך הגדרות. מבוססים על מה שנרשם, ולכן הניסוח הוא "לא נרשם".
+const RULES = { walk: 8, medLate: .5, medAsk: 6, vetPee: 24, poop: 12, vetPoop: 48, vetFood: 24, quietFrom: 23, quietTo: 7 };
+function tips() {
+  if (active()) return [];
+  const now = Date.now(), h = new Date().getHours(), quiet = h >= RULES.quietFrom || h < RULES.quietTo, out = [], since = t => (now - t) / HOUR;
+  const add = (rank, key, title, text) => out.push({ rank, key, title, text });
+  const walks = S.walks.filter(w => w.end).sort((a, b) => a.end - b.end), last = walks.at(-1);
+  if (last) {
+    // כמה זמן עבר מהפעם האחרונה שנרשם, ורק אם מאז היה טיול בלי
+    const gap = k => last[k] ? 0 : since((walks.findLast(w => w[k]) || walks[0]).end), pee = gap('pee'), poop = gap('poop');
+    if (pee >= RULES.vetPee) add(0, `vetpee_${last.id}`, 'לא נרשם פיפי כבר יממה', 'אם באמת לא עשתה, להתקשר לווטרינר עכשיו.');
+    else if (!last.pee) add(2, `pee_${last.id}`, 'לא נרשם פיפי בטיול האחרון', 'כדאי לצאת שוב בקרוב. אם היא מתאמצת ולא יוצא, זה דחוף: לווטרינר.');
+    if (poop >= RULES.vetPoop) add(0, `vetpoop_${last.id}`, 'לא נרשם קקי כבר יומיים', 'אם באמת לא עשתה, כדאי להתקשר לווטרינר.');
+    else if (poop >= RULES.poop) add(5, `poop_${last.id}`, 'לא נרשם קקי בטיול האחרון', 'בטיול הבא כדאי לתת לה קצת יותר זמן.');
+    if (!quiet && since(last.end) >= RULES.walk) add(3, `walk_${last.id}`, `עברו ${Math.floor(since(last.end))} שעות מהטיול האחרון`, 'כדאי לצאת בהקדם, גם לסיבוב קצר.');
+  }
+  for (const { m, time, day, log } of medsToday()) {
+    const late = since(at(day, time)); if (log || late < RULES.medLate) continue;
+    const next = m.times.filter(t => t > time).map(t => at(day, t))[0], ask = late >= RULES.medAsk || (next && next - now < now - at(day, time));
+    add(1, `med_${m.id}_${day}_${time}`, `${m.name}: עוד לא נרשם שניתנה`, ask ? 'עבר הרבה זמן. כדאי לשאול את הווטרינר אם לתת עכשיו או לדלג. לא נותנים מנה כפולה.' : `הייתה צריכה להינתן ב-${time}. כדאי לתת עכשיו, אם ההוראות של התרופה מאפשרות.`);
+  }
+  // משווים למספר הארוחות הרגיל עד השעה הזאת בשבוע האחרון
+  const food = S.feeds.filter(isFood).sort((a, b) => a.at - b.at), lastFood = food.at(-1);
+  if (lastFood && since(lastFood.at) >= RULES.vetFood) add(0, `vetfood_${lastFood.id}`, 'לא נרשם אוכל כבר יממה', 'אם היא מסרבת לאכול, כדאי להתקשר לווטרינר.');
+  else if (!quiet) {
+    const until = hm(now - HOUR), days = [1, 2, 3, 4, 5, 6, 7].map(n => food.filter(f => f.day === shift(dayKey(), -n))).filter(d => d.length).map(d => d.filter(f => hm(f.at) <= until).length).sort((a, b) => a - b);
+    const usual = days.length >= 3 ? days[Math.floor((days.length - 1) / 2)] : h >= 10 ? 1 : 0, n = food.filter(f => f.day === dayKey()).length;
+    if ((lastFood || walks.length) && n < usual && !(lastFood && since(lastFood.at) < 3)) add(4, `food_${dayKey()}_${n}`, n ? 'הארוחה הבאה עוד לא נרשמה' : 'היום עוד לא נרשם אוכל', n || days.length >= 3 ? 'בדרך כלל בשעה הזאת היא כבר אכלה.' : 'כדאי לבדוק אם מישהו כבר נתן.');
+  }
+  const hidden = S.hiddenTips || [];
+  return out.filter(t => !hidden.includes(t.key)).sort((a, b) => a.rank - b.rank);
+}
+const tipBox = list => !list.length ? '' : `<section class="tips" aria-label="המלצות">${(allTips ? list : list.slice(0, 1)).map(t => `<div class="${t.rank ? '' : 'vet'}"><span><b>${esc(t.title)}</b>${esc(t.text)}</span><button class="x" data-a="hideTip" data-id="${esc(t.key)}" aria-label="הסתרת ההמלצה">×</button></div>`).join('')}${list.length > 1 ? `<button class="text wide" data-a="tips">${allTips ? 'להציג פחות' : list.length === 2 ? 'ועוד המלצה אחת' : `ועוד ${list.length - 1} המלצות`}</button>` : ''}</section>`;
 
 // ---------- רכיבים ----------
 const avatar = n => { const p = S.settings.memberPhotos?.[n], i = S.settings.members.indexOf(n); return p ? `<img class="av" src="${esc(p)}" alt="">` : `<span class="av m${i < 0 ? 'x' : i % 4}" aria-hidden="true">${esc(n ? n[0] : '?')}</span>`; };
@@ -110,7 +149,7 @@ function toast(msg, undo) {
 }
 
 // ---------- מסכים ----------
-let view = 'today', more = 7;
+let view = 'today', more = 7, allTips = false;
 const walkText = w => [w.by, `${w.duration} דקות`, [w.pee && 'פיפי', w.poop && 'קקי'].filter(Boolean).join(' ו')].filter(Boolean).join(' · ');
 
 function today() {
@@ -121,7 +160,7 @@ function today() {
   return `<header class="hero"><div class="col">
     <div class="bar"><button class="me" data-a="who">${S.me ? avatar(S.me) + esc(S.me) : 'מי את/ה?'}</button><div><button data-a="go" data-v="settings" aria-label="הגדרות">${ICON.set}</button></div></div>
     <h1>${title}</h1><p>${sub}</p></div></header>
-  <div class="col">
+  <div class="col">${tipBox(tips())}
     <section class="act">
       ${aw ? `<button class="main big" style="margin:0" data-a="finish">חזרנו מהטיול</button><button class="wide text" data-a="cancelWalk">לא יצאנו, לבטל</button>`
       : `${nx ? `<div class="head"><span class="ic">${ICON.walk}</span><div><h2>טיול ${esc(nx.label)}${nx.day !== dayKey() ? ' מחר' : ''}, ${nx.time}</h2>${nx.late ? '<p class="late">עוד לא נרשם שיצאו</p>' : ''}</div></div>
@@ -129,7 +168,7 @@ function today() {
         <button class="main big" data-a="start">יוצאים לטיול</button><button class="wide text" data-a="past">כבר חזרנו, רק לרשום</button>`}
     </section>
     <section class="act head"><span class="ic">${ICON.food}</span><div><h2>אוכל</h2><p class="mute">${meals.length ? 'היום: ' + meals.map(f => `${hm(f.at)} ${esc(f.by)}`).join(', ') : 'היום עוד לא אכלה'}</p></div><button class="main" data-a="feed">האכלתי</button></section>
-    ${medsToday().map(({ m, time, log }) => `<section class="act head"><span class="ic">${ICON.med}</span><div><h2>${esc(m.name)}</h2><p class="${!log && at(dayKey(), time) < Date.now() - 6e4 ? 'late' : 'mute'}">${log ? `${esc(log.by)}, ${hm(log.at)}` : `${time}${m.dose ? ' · ' + esc(m.dose) : ''}`}</p></div>${log ? `<span class="done">${ICON.ok}ניתנה</span>` : `<button class="main" data-a="med" data-id="${esc(m.id)}" data-t="${time}">נתתי</button>`}</section>`).join('')}
+    ${medsToday().map(({ m, time, day, log }) => `<section class="act head"><span class="ic">${ICON.med}</span><div><h2>${esc(m.name)}</h2><p class="${!log && at(day, time) < Date.now() - 6e4 ? 'late' : 'mute'}">${log ? `${esc(log.by)}, ${hm(log.at)}` : `${time}${m.dose ? ' · ' + esc(m.dose) : ''}`}</p></div>${log ? `<span class="done">${ICON.ok}ניתנה</span>` : `<button class="main" data-a="med" data-id="${esc(m.id)}" data-t="${time}" data-d="${day}">נתתי</button>`}</section>`).join('')}
     <button class="wide text" style="margin-top:8px" data-a="other">מקלחת, סירוק או שיניים</button>
     <p class="demo">גרסת ניסיון, נשמרת רק במכשיר הזה. ${S.example ? 'הרישומים הם דוגמה. <button data-a="clear">להתחיל ריק</button>' : ''}</p>
   </div>`;
@@ -239,7 +278,9 @@ const A = {
   past: () => open('walk', { w: { id: uid(), by: S.me, notes: '', duration: 20 } }),
   turn: () => { const n = nextSlot(); open('turn', { day: n.day, slot: n.id }); },
   feed: () => { const l = S.feeds.filter(f => (f.type || 'food') === 'food').sort((a, b) => b.at - a.at)[0]; l && Date.now() - l.at < FED_RECENTLY ? open('fed', { t: l.at, by: l.by }) : logFeed('food'); },
-  med: d => { const m = S.meds.find(x => x.id === d.id); change(`${m.name}: נרשם`, () => put('medlog', { id: `${m.id}_${dayKey()}_${d.t}`, medId: m.id, name: m.name, day: dayKey(), time: d.t, by: S.me, at: Date.now() })); },
+  med: d => { const m = S.meds.find(x => x.id === d.id); change(`${m.name}: נרשם`, () => put('medlog', { id: `${m.id}_${d.d}_${d.t}`, medId: m.id, name: m.name, day: d.d, time: d.t, by: S.me, at: Date.now() })); },
+  tips: () => { allTips = !allTips; render(); },
+  hideTip: d => change('ההמלצה הוסתרה', () => { S.hiddenTips = [...(S.hiddenTips || []), d.id].slice(-60); }),
   other: () => open('other'),
   care: d => { $('#sheet').close(); logFeed(d.k); },
   edit: d => open('edit', { k: d.k, id: d.id }),
@@ -272,9 +313,9 @@ document.addEventListener('click', e => {
 
 // שחזור חלון פתוח כשהעמוד מתעדכן
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ view, more, sheet, v: sheet && vals() }));
+hot?.snapshot?.(() => ({ view, more, allTips, sheet, v: sheet && vals() }));
 const boot = d => {
-  view = d.view || 'today'; more = d.more || 7; render();
+  view = d.view || 'today'; more = d.more || 7; allTips = !!d.allTips; render();
   if (d.sheet) try {
     open(d.sheet.name, d.sheet.arg);
     if ($('#times')) $('#times').innerHTML = d.v.times.map(timeRow).join('');

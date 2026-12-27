@@ -93,3 +93,9 @@ tr:first-child button { background: var(--soft); color: var(--sky); font-weight:
 #toast { position: fixed; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 24px); background: #0d2136; color: #fff; border: 1px solid #45617d; border-radius: 16px; padding: 6px 18px; display: none; align-items: center; gap: 14px; min-height: 58px; z-index: 5 }
 #toast.on { display: flex } #toast button { color: #9fd1ff; font-weight: 700; text-decoration: underline; padding: 6px }
 @media (min-width: 800px) { .hero { height: 330px; background-position: 0 0, 50% 28% } }
+
+/* המלצות: אחת בכל פעם */
+.tips { background: light-dark(#fdeee6, #3a2015); border-radius: 18px; margin-top: 14px; padding: 4px 14px }
+.tips div { display: flex; align-items: flex-start; gap: 6px; padding: 9px 0; font-size: 17px } .tips div + div { border-top: 1px solid light-dark(#f0cdbb, #5d3725) }
+.tips span { flex: 1 } .tips b { display: block; color: var(--earth); font-weight: 700 } .tips .vet b { font-size: 20px } .tips .x { margin-inline-end: -10px; color: var(--ink) }
+.tips .text { color: var(--earth); padding: 0 }
